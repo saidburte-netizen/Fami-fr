@@ -131,14 +131,18 @@ flutter build apk --release
 PGPORT=5432 ./scripts/validate_migrations.sh   # disposable local Postgres with the test shim
 ```
 
-Current verified results on the development machine (Ubuntu 24.04 aarch64, Flutter 3.24.5):
+Current verified results (local sandbox Ubuntu 24.04 aarch64 + GitHub Actions, Flutter 3.24.5):
 
 - `dart format --set-exit-if-changed lib test` — clean
 - `flutter analyze` — no issues
 - `flutter test` — 47 tests passing (core safety/unit, SQLite repositories, sync engine with a fake
   gateway, widget flows)
-- `scripts/validate_migrations.sh` against PostgreSQL 16 (port 5433, local shim) — passed
-- APK builds — see **[docs/TESTING.md](docs/TESTING.md)** for the exact status and evidence
+- `scripts/validate_migrations.sh` against PostgreSQL 16 (local shim, port 5433, and CI) — passed
+- APK builds — debug (201.2 MB) and release (60.0 MB, debug-signed) built and verified in
+  [GitHub Actions run 52542937360](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52542937360).
+  The local sandbox Gradle rebuild was stopped after 45+ minutes of memory/disk contention, so local
+  build completion is not claimed. Sizes, SHA-256 hashes and full evidence are in
+  **[docs/TESTING.md](docs/TESTING.md)**.
 
 ---
 

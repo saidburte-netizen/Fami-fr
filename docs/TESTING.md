@@ -15,13 +15,59 @@ Environment: Ubuntu 24.04 aarch64, Flutter 3.24.5 (Dart 3.5.4), JDK 17, Android 
 | Static analysis | `flutter analyze` | Pass — No issues found! |
 | Automated tests | `flutter test` | Pass — 47 tests |
 | Postgres migrations + seed + RLS | `PGPORT=5433 ./scripts/validate_migrations.sh` | Pass (local shim; see below) |
-| Debug APK | `flutter build apk --debug --no-pub` | First Gradle run hit the `:app_links` 6.4.1 configuration error; fixed by pinning `app_links` 6.2.0. The rebuild was still compiling in the local environment at first push — see the final delivery report for the confirmed status. CI runs the same build independently. |
-| Release APK | `flutter build apk --release --no-pub` | Pending local confirmation — see the final delivery report; CI runs the same build independently. |
-| CI workflow | `.github/workflows/ci.yml` | Included; runs format, analyze, tests, both APK builds and the Postgres validation on GitHub Actions |
+| Debug APK | `flutter build apk --debug --no-pub` | **Pass in CI** — 201,167,654 bytes (201.2 MB) |
+| Release APK | `flutter build apk --release --no-pub` | **Pass in CI** — 59,954,038 bytes (60.0 MB), debug-signed |
+| CI workflow | GitHub Actions run [52542937360](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52542937360) on `feat/phone-master-pro` | **Green** — Flutter job (format, analyze, tests, both APK builds, artifact upload) and Postgres job both succeeded |
 | Real-device run | — | **Not executed** (no device or emulator available) |
 | Live Supabase sync | — | **Not executed** (no project credentials) |
 
-Exact artifact sizes, timings and log excerpts from the latest run are in the final delivery report.
+### Latest run — 2026-12-29
+
+Local environment (Ubuntu 24.04 aarch64, sandbox with 7 GB RAM and a nearly full overlay disk):
+
+- `flutter pub get`, `dart format --set-exit-if-changed lib test` (0 changed), `flutter analyze`
+  (No issues found!), `flutter test` (47 passed), `scripts/validate_migrations.sh` on Postgres 16
+  (port 5433, 25 tables) all passed.
+- A local `flutter build apk --debug` was attempted twice. The first attempt failed while
+  configuring `:app_links` (6.4.1 incompatible with Flutter 3.24.5 Gradle plugin); pinning
+  `app_links` to 6.2.0 fixed that. The second attempt ran for 45+ minutes in Gradle without
+  completing (heavy memory/disk contention, swap exhausted) and was stopped, so **local APK build
+  completion is not claimed**. The identical commands succeed on a clean GitHub-hosted runner (see
+  CI below), which is where the verified APKs come from.
+
+GitHub Actions run [52542937360](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52542937360)
+on `feat/phone-master-pro` (commit `950e4d1`), both jobs **success**:
+
+- **Flutter job** (runner `GitHub Actions 1000002589`, 14:36:48–14:42:54 UTC): install JDK 17 /
+  Flutter 3.24.5 / `libsqlite3-dev` → `flutter pub get` → format check → `flutter analyze` →
+  `flutter test` → debug APK (14:38:02–14:41:19) → release APK (14:41:19–14:42:31) → artifact
+  `phone-master-pro-apks` uploaded (123,559,747 bytes zip).
+- **Postgres job** (service container `postgres:16`, runner `GitHub Actions 1000002588`,
+  14:36:51–14:37:13 UTC): `./scripts/validate_migrations.sh` → success.
+
+The artifact was downloaded outside the repository and inspected:
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `PhoneMasterPro-1.0.0-debug.apk` | 201,167,654 bytes | `0afcc97d8dcf26def9d29f0aa88f133d11b5957cede0402b0c838e50e7ab6a87` |
+| `PhoneMasterPro-1.0.0-release-debugsigned.apk` | 59,954,038 bytes | `22dc2f7373b1b4404c2b29f7a17ed17a06ca2dd9193d3c7948bab83ccb0c6290` |
+
+`apkanalyzer` on the release APK: package `com.phonemasterpro.app`, versionName `1.0.0`,
+versionCode `1`, minSdk `23`, targetSdk `34`, compileSdk `36`; `assets/flutter_assets/assets/seed/catalog.json`
+is bundled. `apksigner verify` passes with v1 + v2 schemes; the signer is `CN=Android Debug`
+(expected — release is debug-signed, see SECURITY.md). The APKs have **not** been installed or
+launched on a phone or emulator.
+
+> **APK hashes vary between CI runs.** Flutter/Android builds are not byte-reproducible (timestamps
+> and zip ordering differ), so the hashes above apply only to run 52542937360. The APKs attached to
+> [release v1.0.0](https://github.com/saidburte-netizen/Fami-fr/releases/tag/v1.0.0) were rebuilt and
+> uploaded by CI run 52549320747 (`workflow_dispatch`, commit `f861d7e`, all three jobs green) and
+> ship their own `SHA256SUMS.txt`:
+>
+> - `PhoneMasterPro-1.0.0-debug.apk` — 201,167,652 bytes — `7c4e317d2c9397ab51c0909ab677acc227deffe2b8d1cdb0b6c4ff5b592ec675`
+> - `PhoneMasterPro-1.0.0-release-debugsigned.apk` — 59,954,037 bytes — `196e84ff8c7275dd02d638d89d010e96ca77c587b3b0497f1439f686bfea8dcc`
+>
+> GitHub's asset digest field for both uploaded files matches those SHA-256 values.
 
 ## Automated test suite (`flutter test`)
 
@@ -130,13 +176,13 @@ Notes from this environment:
 
 - First Gradle run was slow (overlay filesystem, dependency download and extraction).
 - `app_links` is pinned to 6.2.0 (see DEVELOPMENT.md) because 6.4.1 fails Gradle configuration with
-  Flutter 3.24.5. With that override the configuration error is resolved; the local rebuild is very
-  slow in this memory- and disk-constrained environment, so build outcomes are recorded in the final
-  delivery report and independently checked by the CI workflow.
+  Flutter 3.24.5. With that override both APK builds succeed in CI (see "Latest run" above). The
+  local sandbox rebuild did not complete within a reasonable time because of memory/disk
+  contention, so use a normal developer machine or CI to produce APKs.
 - The release APK is signed with the debug keystore (`signingConfigs.debug`) so it is installable
   for testing. It is **not** a production signing setup; see [SECURITY.md](SECURITY.md).
 - No emulator or physical device was attached, so the APK has not been installed or launched on
-  Android in this environment (see the final delivery report for the local build outcome).
+  Android in this environment. Installation and on-device smoke testing remain manual steps.
 
 ## Not verified here (and how to verify)
 
