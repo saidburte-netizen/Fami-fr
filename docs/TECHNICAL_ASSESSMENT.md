@@ -10,8 +10,9 @@ intake, customer/job tracking, catalog reference, guided symptom triage and read
 inspection, with an optional Supabase backend for accounts and multi-device sync.
 
 - Code quality: format-clean, analyzer-clean, 47 automated tests passing, Postgres migrations and
-  RLS validated on PostgreSQL 16; APK builds are wired for local builds and CI (outcomes recorded in
-  the final delivery report).
+  RLS validated on PostgreSQL 16 (locally and in CI). Debug and release APKs build and pass
+  signature/manifest inspection in GitHub Actions CI (run 52542937360); the local sandbox Gradle
+  rebuild did not complete due to memory/disk contention (details in TESTING.md).
 - Scope honesty: everything destructive (flashing, EDL/BROM transfer, FRP/lock bypass) is
   deliberately absent; the app documents workstation workflows instead.
 - **Not yet proven in the field**: no physical Android phone and no live Supabase project were
@@ -28,7 +29,7 @@ inspection, with an optional Supabase backend for accounts and multi-device sync
 | Sync engine | `test/sync_service_test.dart`: fake gateway, restart persistence, two-device propagation, LWW conflicts, soft/hard deletes, guest skip/claim, retry after failure, row isolation |
 | UI flows | `test/widget_test.dart`: onboarding → offline guest workspace, offline job creation + queueing, checkpoint-gated diagnosis → saved result, library search + Flashing Center |
 | Backend SQL | `scripts/validate_migrations.sh` on PostgreSQL 16: 3 migrations, seed twice (idempotent), RLS suite, 25 tables |
-| Android packaging | `flutter build apk --debug` and `--release` are configured (release is debug-signed); local build status is recorded in the final delivery report and CI builds both APKs |
+| Android packaging | **Pass in CI** — both `flutter build apk --debug` (201.2 MB) and `--release` (60.0 MB, debug-signed) succeeded on a GitHub-hosted runner; APKs verified with `apksigner`/`apkanalyzer`; local sandbox build was stopped after 45+ min of resource contention and is not claimed |
 
 Exact counts: 12 brands, 19 processors, 11 devices (with 11 device–processor links), 4 verified
 Pixel firmware records, 5 firmware sources, 7 drivers, 5 servicing tools (40 tool compatibility
