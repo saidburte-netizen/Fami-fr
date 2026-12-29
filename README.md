@@ -30,8 +30,9 @@ Supabase are optional and can be configured later in **More → Settings** (or a
 | **Connected devices** | Real Android USB host inspection through a Kotlin platform channel: list USB devices, classify ADB / fastboot / MTP / PTP / EDL (Qualcomm 9008) / MediaTek BROM / Samsung / Apple / UNISOC modes, request USB permission, and probe your **own** phone over ADB (`getprop` dump parsed for model, build, SoC hints). Recognised phone details can be saved as a connection record and used to prefill a repair job. |
 | **Jobs** | Repair jobs with status pipeline (intake → diagnosing → awaiting parts → in repair → testing → ready → delivered / cancelled), priority, IMEI last 4 digits, diagnosis, estimated cost, notes; timeline history; customers with soft delete; recent history and audit log. |
 | **Library** | Offline search across the catalog; Knowledge base guides with warnings, tools and ordered steps; Firmware Center (verified official-source records, filters by brand / model / codename, admin add / edit / archive / restore); Flashing Center with workstation workflow and a local preflight checklist; Unlocking Center with owner-authorised official routes only; Driver library and servicing tools with compatibility; Fault codes; bookmarks. |
+| **Download tracker** | A checklist for files you fetch yourself from official sources on a workstation — the app never downloads or flashes anything. Track firmware straight from a firmware record, add documents or guides, follow status (to fetch → fetching on workstation → checking checksum → fetched / problem / cancelled), record whether the published checksum matched, open the official source, edit or remove entries. Entries sync with the account and are hard-deleted like favorites. |
 | **Sync** | SQLite-first offline engine: coalesced queue per row, pull-then-push sync ordered for foreign keys, last-write-wins conflict resolution by `updated_at`, soft deletes, hard deletes for favorites/downloads, guest workspace claim, automatic debounced sync after edits, connectivity awareness, manual sync / full resync and a sync log. |
-| **More** | Profile, workspace / guest claim, Sync center, Settings (theme, server configuration, storage info, replay onboarding), About (version, catalog counts, runtime status, licences). |
+| **More** | Profile, workspace / guest claim, Download tracker, Sync center, Settings (theme, server configuration, storage info, replay onboarding), About (version, catalog counts, runtime status, licences). |
 
 The UI is responsive: five bottom tabs on phones, a navigation rail from 900 px wide, dark and
 light themes (dark navy / cyan by default).
@@ -135,8 +136,8 @@ Current verified results (local sandbox Ubuntu 24.04 aarch64 + GitHub Actions, F
 
 - `dart format --set-exit-if-changed lib test` — clean
 - `flutter analyze` — no issues
-- `flutter test` — 47 tests passing (core safety/unit, SQLite repositories, sync engine with a fake
-  gateway, widget flows)
+- `flutter test` — 51 tests passing (core safety/unit, download-tracker model/constraint checks,
+  SQLite repositories, sync engine with a fake gateway, widget flows including the download tracker)
 - `scripts/validate_migrations.sh` against PostgreSQL 16 (local shim, port 5433, and CI) — passed
 - APK builds — debug (201.2 MB) and release (60.0 MB, debug-signed) built and verified in
   [GitHub Actions run 52542937360](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52542937360).

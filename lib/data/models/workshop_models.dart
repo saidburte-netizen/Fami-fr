@@ -414,6 +414,40 @@ class DeviceConnection {
   }
 }
 
+/// Download tracker kinds. Must stay in sync with the `downloads.kind` check
+/// constraint in `supabase/migrations/20261228000100_schema.sql`.
+const List<StatusOption> kDownloadKinds = [
+  StatusOption('firmware', 'Firmware package'),
+  StatusOption('document', 'Document / schematic'),
+  StatusOption('guide', 'Guide / reference'),
+];
+
+/// Download tracker states. Must stay in sync with the `downloads.status`
+/// check constraint. The app never downloads files itself: a technician records
+/// progress while fetching from the official source on a workstation.
+const List<StatusOption> kDownloadStatuses = [
+  StatusOption('queued', 'To fetch'),
+  StatusOption('downloading', 'Fetching on workstation'),
+  StatusOption('verifying', 'Checking checksum'),
+  StatusOption('completed', 'Fetched'),
+  StatusOption('failed', 'Problem - check source'),
+  StatusOption('cancelled', 'Cancelled'),
+];
+
+String downloadKindLabel(String v) => kDownloadKinds
+    .firstWhere((e) => e.value == v, orElse: () => StatusOption(v, v))
+    .label;
+
+String downloadStatusLabel(String v) => kDownloadStatuses
+    .firstWhere((e) => e.value == v, orElse: () => StatusOption(v, v))
+    .label;
+
+String _validDownloadValue(
+    Object? raw, List<StatusOption> options, String fallback) {
+  final value = asString(raw, fallback);
+  return options.any((e) => e.value == value) ? value : fallback;
+}
+
 class DownloadRecord {
   const DownloadRecord({
     required this.id,
@@ -454,11 +488,11 @@ class DownloadRecord {
   factory DownloadRecord.fromMap(Map<String, dynamic> m) => DownloadRecord(
         id: asString(m['id']),
         userId: asString(m['user_id']),
-        kind: asString(m['kind'], 'guide'),
+        kind: _validDownloadValue(m['kind'], kDownloadKinds, 'guide'),
         entityId: asStringOrNull(m['entity_id']),
         title: asString(m['title']),
         sourceUrl: asStringOrNull(m['source_url']),
-        status: asString(m['status'], 'queued'),
+        status: _validDownloadValue(m['status'], kDownloadStatuses, 'queued'),
         bytesReceived: asInt(m['bytes_received']),
         totalBytes: asIntOrNull(m['total_bytes']),
         checksum: asStringOrNull(m['checksum']),
@@ -504,6 +538,7 @@ class DownloadRecord {
     int? bytesReceived,
     int? totalBytes,
     bool? checksumVerified,
+    bool clearChecksumVerified = false,
     String? error,
     String? updatedAt,
     bool? dirty,
@@ -520,7 +555,9 @@ class DownloadRecord {
         totalBytes: totalBytes ?? this.totalBytes,
         checksum: checksum,
         checksumAlgorithm: checksumAlgorithm,
-        checksumVerified: checksumVerified ?? this.checksumVerified,
+        checksumVerified: clearChecksumVerified
+            ? null
+            : (checksumVerified ?? this.checksumVerified),
         error: error ?? this.error,
         createdAt: createdAt,
         updatedAt: updatedAt ?? this.updatedAt,

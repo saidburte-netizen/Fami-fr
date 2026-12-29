@@ -85,7 +85,10 @@ overwritten by a seed run, and remote rows overwrite it only when strictly newer
   in the method (e.g. deleting a customer unlinks their jobs, mirroring `ON DELETE SET NULL`).
   Favorites and downloads are hard-deleted locally and enqueued as `delete`. Favorites use
   deterministic UUIDv5 ids derived from `userId|entityType|entityId`, so two devices creating the
-  same bookmark converge instead of conflicting.
+  same bookmark converge instead of conflicting. Firmware added to the download tracker from a
+  firmware record uses a deterministic id from `userId|firmware|firmwareId`; manually added
+  documents/guides use random UUIDs. The tracker is a checklist only — no file is ever fetched by
+  the app.
   `claimGuestData(userId)` re-owns all guest rows (`user_id = 'local-guest'`) for the signed-in
   account, re-keys favorites, de-duplicates against existing account favorites and queues
   everything.

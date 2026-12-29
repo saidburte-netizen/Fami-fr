@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phone_master_pro/core/diagnostic_engine.dart';
 import 'package:phone_master_pro/core/formatters.dart';
@@ -6,6 +8,7 @@ import 'package:phone_master_pro/core/usb_protocol.dart';
 import 'package:phone_master_pro/core/validators.dart';
 import 'package:phone_master_pro/data/models/catalog_models.dart';
 import 'package:phone_master_pro/data/models/common.dart';
+import 'package:phone_master_pro/data/models/workshop_models.dart';
 import 'package:phone_master_pro/data/remote/remote_gateway.dart';
 
 import 'helpers.dart';
@@ -298,6 +301,78 @@ void main() {
       expect(ok.features, ['shell_v2', 'cmd']);
       final unauth = parseAdbBanner('unauthorized::');
       expect(unauth.connectionType, 'unauthorized');
+    });
+  });
+
+  group('download tracker model', () {
+    test('kinds and statuses match the SQL check constraints', () {
+      final sql = File('supabase/migrations/20261228000100_schema.sql')
+          .readAsStringSync();
+      final downloads = sql.substring(
+          sql.indexOf('create table public.downloads'),
+          sql.indexOf('create table public.favorites'));
+      Set<String> allowed(String column) {
+        final m = RegExp(
+                '$column text not null .*?check \\($column in \\(([^)]*)\\)\\)')
+            .firstMatch(downloads);
+        expect(m, isNotNull, reason: 'check constraint for downloads.$column');
+        return RegExp(r"'([a-z_]+)'")
+            .allMatches(m!.group(1)!)
+            .map((e) => e.group(1)!)
+            .toSet();
+      }
+
+      expect(kDownloadKinds.map((e) => e.value).toSet(), allowed('kind'));
+      expect(kDownloadStatuses.map((e) => e.value).toSet(), allowed('status'));
+    });
+
+    test('fromMap falls back on values the database would reject', () {
+      final bad = DownloadRecord.fromMap({
+        'id': 'dl-1',
+        'user_id': 'u-1',
+        'kind': 'firmware_record',
+        'title': 'Old local row',
+        'status': 'saved_for_workstation',
+      });
+      expect(bad.kind, 'guide');
+      expect(bad.status, 'queued');
+
+      final ok = DownloadRecord.fromMap({
+        'id': 'dl-2',
+        'user_id': 'u-1',
+        'kind': 'firmware',
+        'title': 'Pixel 6 firmware',
+        'status': 'verifying',
+        'checksum_verified': 0,
+      });
+      expect(ok.kind, 'firmware');
+      expect(ok.status, 'verifying');
+      expect(ok.checksumVerified, isFalse);
+      expect(downloadKindLabel('firmware'), 'Firmware package');
+      expect(downloadStatusLabel('verifying'), 'Checking checksum');
+    });
+
+    test('copyWith records a mismatch and can clear the checksum result', () {
+      final base = DownloadRecord(
+        id: 'dl-3',
+        userId: 'u-1',
+        kind: 'document',
+        title: 'Schematic',
+        checksum: 'abc',
+        checksumAlgorithm: 'MD5',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      );
+      final matched = base.copyWith(checksumVerified: true, dirty: true);
+      expect(matched.checksumVerified, isTrue);
+      final mismatch = matched.copyWith(checksumVerified: false);
+      expect(mismatch.checksumVerified, isFalse);
+      expect(mismatch.checksum, 'abc');
+      final cleared = mismatch.copyWith(clearChecksumVerified: true);
+      expect(cleared.checksumVerified, isNull);
+      final untouched = cleared.copyWith(updatedAt: '2026-02-01T00:00:00.000Z');
+      expect(untouched.checksumVerified, isNull);
+      expect(untouched.checksum, 'abc');
     });
   });
 

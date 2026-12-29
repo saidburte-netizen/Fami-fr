@@ -9,10 +9,10 @@ Phone Master Pro is a **complete, working, offline-first Flutter application** f
 intake, customer/job tracking, catalog reference, guided symptom triage and read-only USB/ADB
 inspection, with an optional Supabase backend for accounts and multi-device sync.
 
-- Code quality: format-clean, analyzer-clean, 47 automated tests passing, Postgres migrations and
+- Code quality: format-clean, analyzer-clean, 51 automated tests passing, Postgres migrations and
   RLS validated on PostgreSQL 16 (locally and in CI). Debug and release APKs build and pass
-  signature/manifest inspection in GitHub Actions CI (run 52542937360); the local sandbox Gradle
-  rebuild did not complete due to memory/disk contention (details in TESTING.md).
+  signature/manifest inspection in GitHub Actions CI (runs 52542937360 and later); the local sandbox
+  Gradle rebuild did not complete due to memory/disk contention (details in TESTING.md).
 - Scope honesty: everything destructive (flashing, EDL/BROM transfer, FRP/lock bypass) is
   deliberately absent; the app documents workstation workflows instead.
 - **Not yet proven in the field**: no physical Android phone and no live Supabase project were
@@ -81,7 +81,8 @@ workflow references.
 | Sync Center (status, log, manual sync, resync) | Implemented | Log kept in `kv` |
 | Settings (server config, theme, replay onboarding) | Implemented | URL + anon key in secure storage |
 | About screen (version, counts, runtime) | Implemented | Uses package_info_plus |
-| Downloads / attachment upload UI | **Partial** | `downloads` table, repository and sync exist and firmware links open official pages in the browser; there is no dedicated Downloads browser screen and no attachment upload UI yet. Storage bucket + policies are provisioned. |
+| Download tracker (firmware / documents / guides checklist) | Implemented, tested | `downloads` table, repository, sync, model-to-constraint test, dedicated screen at More → Download tracker; track from a firmware record, add/edit/remove, status flow, checksum match/mismatch recorded manually, opens official source; never downloads a file |
+| Attachment upload UI | **Not implemented** | `repair-attachments` bucket + RLS policies are provisioned in SQL, but there is no upload/browse UI in the app |
 | Background / periodic sync | Not implemented | Sync runs on app activity and manual trigger, not via WorkManager |
 | Realtime updates | Not implemented | Sync is pull/push on demand; no Realtime websocket subscription |
 | On-device flashing/EDL/BROM/FRP bypass | **Intentionally not implemented** | Out of scope by design; no code path exists |
@@ -140,9 +141,8 @@ Trade-offs and weak spots:
    project.
 3. **Release engineering**: private signing key in CI secrets, build an AAB, enable R8 with rules,
    add `flutter build appbundle` to CI, tag a version, publish an internal-testing release.
-4. **Feature polish**: dedicated Downloads/Firmware-reference screen using `downloadsProvider`,
-   optional attachment upload using the provisioned bucket, WorkManager-based periodic sync,
-   catalog expansion through the Python pipeline, and integration tests on a Firebase Test Lab /
-   emulator matrix.
+4. **Feature polish**: optional attachment upload using the provisioned bucket, WorkManager-based
+   periodic sync, catalog expansion through the Python pipeline, and integration tests on a
+   Firebase Test Lab / emulator matrix.
 5. **Flutter upgrade**: move to a current Flutter stable, drop the `app_links` override, and
    re-run format/analyze/tests/builds.

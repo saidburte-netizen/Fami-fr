@@ -13,7 +13,7 @@ Environment: Ubuntu 24.04 aarch64, Flutter 3.24.5 (Dart 3.5.4), JDK 17, Android 
 | Dependencies | `flutter pub get` | Pass |
 | Formatting | `dart format --set-exit-if-changed lib test` | Pass (clean) |
 | Static analysis | `flutter analyze` | Pass — No issues found! |
-| Automated tests | `flutter test` | Pass — 47 tests |
+| Automated tests | `flutter test` | Pass — 51 tests |
 | Postgres migrations + seed + RLS | `PGPORT=5433 ./scripts/validate_migrations.sh` | Pass (local shim; see below) |
 | Debug APK | `flutter build apk --debug --no-pub` | **Pass in CI** — 201,167,654 bytes (201.2 MB) |
 | Release APK | `flutter build apk --release --no-pub` | **Pass in CI** — 59,954,038 bytes (60.0 MB), debug-signed |
@@ -89,6 +89,10 @@ in `test/helpers.dart`.
   product 0x9008), MediaTek BROM, Samsung, Apple, UNISOC, unknown vendor-only devices, plus
   `getprop` output and ADB banner parsing.
 - `RemoteException` exposes a user-presentable message.
+- Download tracker model: `kDownloadKinds` / `kDownloadStatuses` are checked against the
+  `downloads.kind` and `downloads.status` check constraints parsed from the SQL migration;
+  `DownloadRecord.fromMap` falls back on values the database would reject; `copyWith` records a
+  checksum match/mismatch and can clear the result.
 
 ### `test/database_test.dart` — SQLite schema, seed and repositories
 
@@ -134,6 +138,13 @@ Uses an in-memory `FakeGateway` (plus a deliberately leaky gateway to prove isol
   → session saved to local history.
 - Library search works offline; Flashing Center stays offline, shows the workstation workflow and
   never exposes an on-device flash action.
+- Download tracker: open a Pixel firmware record → **Track this firmware** creates exactly one
+  `downloads` row (kind `firmware`, status `queued`, linked to the firmware, queued for sync with
+  its audit entry) and opens **More → Download tracker** → **Update status** (bottom sheet) moves it
+  to `downloading` → **Track a download** adds a manual entry with a SHA-256 checksum → **Checksum
+  result → Matches the official checksum** stores `checksumVerified = true` → **Remove** on that
+  card deletes only that entry and leaves the firmware entry untouched. No file is downloaded and
+  no external browser is opened.
 
 ## Postgres migration / RLS validation
 

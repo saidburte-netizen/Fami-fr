@@ -6,6 +6,8 @@ on:
       - main
       - master
       - "feat/**"
+    tags:
+      - "v*"
   pull_request:
   workflow_dispatch:
     inputs:
@@ -68,9 +70,11 @@ jobs:
 
       - name: Collect APKs
         run: |
+          VERSION=$(sed -n 's/^version: \([^+]*\).*/\1/p' pubspec.yaml)
+          echo "App version: $VERSION"
           mkdir -p artifacts
-          cp build/app/outputs/flutter-apk/app-debug.apk artifacts/PhoneMasterPro-1.0.0-debug.apk
-          cp build/app/outputs/flutter-apk/app-release.apk artifacts/PhoneMasterPro-1.0.0-release-debugsigned.apk
+          cp build/app/outputs/flutter-apk/app-debug.apk "artifacts/PhoneMasterPro-${VERSION}-debug.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "artifacts/PhoneMasterPro-${VERSION}-release-debugsigned.apk"
           (cd artifacts && sha256sum *.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
           ls -l artifacts
 

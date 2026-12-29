@@ -366,10 +366,10 @@ void main() {
       final dl = DownloadRecord(
         id: 'dl-1',
         userId: uid,
-        kind: 'firmware_record',
+        kind: 'firmware',
         entityId: 'fw-1',
         title: 'Pixel 6 firmware info',
-        status: 'saved_for_workstation',
+        status: 'queued',
         createdAt: nowIso(),
         updatedAt: nowIso(),
       );

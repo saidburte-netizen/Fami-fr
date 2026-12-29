@@ -108,9 +108,10 @@ this environment; do that before relying on it in production.
 - No WebView is used. External links open in the user's browser via `url_launcher`.
 - The app makes HTTPS requests only to the configured Supabase project (and none when
   unconfigured, apart from opening URLs the user taps).
-- Downloads are not fetched by the app: the Downloads/Documents section records references to
-  official pages and checksums; clicking opens the official page in the browser. No background
-  downloader or sideloaded executable exists.
+- Downloads are not fetched by the app: the Download tracker records items to fetch from official
+  pages (title, source URL, expected checksum, status and checksum match/mismatch entered by the
+  technician); clicking opens the official page in the browser. No background downloader, file
+  picker or sideloaded executable exists.
 - Android manifest requests only `INTERNET`, `ACCESS_NETWORK_STATE` and optional
   `android.hardware.usb.host` feature (not required). It does not request storage, location,
   contacts or phone-state permissions.
