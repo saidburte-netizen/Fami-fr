@@ -8,10 +8,12 @@ import '../../core/ids.dart';
 import '../../core/validators.dart';
 import '../../data/models/catalog_models.dart';
 import '../../data/models/common.dart';
+import '../../data/models/workshop_models.dart';
 import '../../state/auth_controller.dart';
 import '../../state/core_providers.dart';
 import '../../state/data_providers.dart';
 import '../../widgets/common.dart';
+import 'downloads_screen.dart';
 
 String verificationTone(String status, bool verified) {
   if (verified && status == 'official_source') return 'verified';
@@ -334,6 +336,11 @@ class FirmwareDetailScreen extends ConsumerWidget {
     final async = ref.watch(firmwareByIdProvider(firmwareId));
     final auth = ref.watch(authControllerProvider);
     final theme = Theme.of(context);
+    final tracked = (ref.watch(downloadsProvider).valueOrNull ??
+            const <DownloadRecord>[])
+        .where((d) => d.kind == 'firmware' && d.entityId == firmwareId)
+        .toList()
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     return Scaffold(
       appBar: AppBar(
         title: const Text('Firmware record'),
@@ -472,6 +479,8 @@ class FirmwareDetailScreen extends ConsumerWidget {
                           ExternalLinkButton(
                               url: f.sourceUrl,
                               label: 'Open official source page'),
+                          const SizedBox(height: 8),
+                          _TrackFirmwareButton(firmware: f, tracked: tracked),
                         ],
                       ),
                     ),
@@ -570,6 +579,77 @@ class FirmwareDetailScreen extends ConsumerWidget {
           );
         },
       ),
+    );
+  }
+}
+
+/// Adds the firmware record to the local download tracker (a checklist of
+/// files to fetch on the workstation) or opens the tracker if already listed.
+/// The app never downloads the file itself.
+class _TrackFirmwareButton extends ConsumerWidget {
+  const _TrackFirmwareButton({required this.firmware, required this.tracked});
+
+  final Firmware firmware;
+  final List<DownloadRecord> tracked;
+
+  Future<void> _track(BuildContext context, WidgetRef ref) async {
+    final auth = ref.read(authControllerProvider);
+    final userId = auth.effectiveUserId;
+    final now = nowIso();
+    final record = DownloadRecord(
+      // Deterministic so the same firmware tracked from two devices converges
+      // on one row instead of creating duplicates during sync.
+      id: deterministicId('download', '$userId|firmware|${firmware.id}'),
+      userId: userId,
+      kind: 'firmware',
+      entityId: firmware.id,
+      title:
+          '${firmware.brandName} ${firmware.modelName} (${firmware.codename}) firmware',
+      sourceUrl: firmware.sourceUrl,
+      status: 'queued',
+      totalBytes: firmware.fileSizeBytes,
+      checksum: firmware.checksum,
+      checksumAlgorithm: firmware.checksumAlgorithm,
+      createdAt: now,
+      updatedAt: now,
+    );
+    try {
+      final repo = ref.read(workshopRepositoryProvider);
+      await repo.saveDownload(record);
+      await repo.addAudit(
+        userId,
+        'download.track',
+        entityType: 'download',
+        entityId: record.id,
+        details: {'firmware_id': firmware.id, 'title': record.title},
+      );
+      refreshData(ref);
+      if (!context.mounted) return;
+      showAppSnack(context,
+          'Added to the download tracker. Fetch it from the official source on your workstation.');
+      context.go(Routes.downloads);
+    } catch (e) {
+      if (context.mounted) {
+        showAppSnack(context, 'Could not add to the download tracker: $e',
+            error: true);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final latest = tracked.isEmpty ? null : tracked.first;
+    if (latest != null) {
+      return OutlinedButton.icon(
+        onPressed: () => context.go(Routes.downloads),
+        icon: Icon(downloadStatusIcon(latest.status), size: 18),
+        label: Text('Download list: ${downloadStatusLabel(latest.status)}'),
+      );
+    }
+    return FilledButton.tonalIcon(
+      onPressed: () => _track(context, ref),
+      icon: const Icon(Icons.playlist_add_rounded, size: 18),
+      label: const Text('Track this firmware'),
     );
   }
 }

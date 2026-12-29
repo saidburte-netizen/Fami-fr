@@ -13,6 +13,7 @@ import '../features/jobs/customer_edit_screen.dart';
 import '../features/jobs/job_detail_screen.dart';
 import '../features/jobs/job_edit_screen.dart';
 import '../features/jobs/jobs_screen.dart';
+import '../features/library/downloads_screen.dart';
 import '../features/library/firmware_screens.dart';
 import '../features/library/knowledge_screens.dart';
 import '../features/library/library_screen.dart';
@@ -215,6 +216,17 @@ final routerProvider = Provider<GoRouter>((ref) {
                       path: 'connected',
                       builder: (context, state) =>
                           const ConnectedDevicesScreen()),
+                  GoRoute(
+                    path: 'downloads',
+                    builder: (context, state) => const DownloadsScreen(),
+                    routes: [
+                      GoRoute(
+                        path: 'edit',
+                        builder: (context, state) => DownloadEditScreen(
+                            recordId: state.uri.queryParameters['id']),
+                      ),
+                    ],
+                  ),
                   GoRoute(
                       path: 'sync',
                       builder: (context, state) => const SyncCenterScreen()),

@@ -65,6 +65,11 @@ class Routes {
   static const faultCodes = '/library/fault-codes';
 
   static const connectedDevices = '/more/connected';
+  static const downloads = '/more/downloads';
+  static const downloadEdit = '/more/downloads/edit';
+  static String downloadEditFor({String? id}) => id == null
+      ? downloadEdit
+      : Uri(path: downloadEdit, queryParameters: {'id': id}).toString();
   static const syncCenter = '/more/sync';
   static const settings = '/more/settings';
   static const profile = '/more/profile';

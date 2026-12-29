@@ -368,7 +368,7 @@ void main() {
     await a.repo.saveDownload(DownloadRecord(
       id: 'dl1',
       userId: 'acct-1',
-      kind: 'firmware_record',
+      kind: 'firmware',
       entityId: 'fw-1',
       title: 'Pixel 6 record',
       createdAt: '2026-01-01T00:00:00.000Z',

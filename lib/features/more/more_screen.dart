@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/routes.dart';
 import '../../core/formatters.dart';
+import '../../data/models/workshop_models.dart';
 import '../../state/auth_controller.dart';
 import '../../state/core_providers.dart';
 import '../../state/data_providers.dart';
@@ -26,6 +27,14 @@ class MoreScreen extends ConsumerWidget {
             const <String, int>{})
         : const <String, int>{};
     final guestTotal = guestCounts.values.fold<int>(0, (a, b) => a + b);
+    final downloadList =
+        ref.watch(downloadsProvider).valueOrNull ?? const <DownloadRecord>[];
+    final openDownloads = downloadList
+        .where((d) =>
+            d.status == 'queued' ||
+            d.status == 'downloading' ||
+            d.status == 'verifying')
+        .length;
 
     return Scaffold(
       appBar: AppBar(
@@ -127,6 +136,16 @@ class MoreScreen extends ConsumerWidget {
                         subtitle:
                             'Scan USB, explain USB modes, probe with ADB (read-only)',
                         onTap: () => context.push(Routes.connectedDevices),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                      ),
+                      const Divider(height: 1),
+                      ActionTile(
+                        icon: Icons.download_for_offline_outlined,
+                        title: 'Download tracker',
+                        subtitle: openDownloads == 0
+                            ? 'Firmware, schematics and guides to fetch from official sources'
+                            : '$openDownloads open item(s) to fetch - checksums and status',
+                        onTap: () => context.push(Routes.downloads),
                         trailing: const Icon(Icons.chevron_right_rounded),
                       ),
                       const Divider(height: 1),

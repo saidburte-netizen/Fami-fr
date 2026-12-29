@@ -7,6 +7,7 @@ import 'package:phone_master_pro/data/local/app_database.dart';
 import 'package:phone_master_pro/data/models/workshop_models.dart';
 import 'package:phone_master_pro/state/core_providers.dart';
 import 'package:phone_master_pro/state/sync_controller.dart';
+import 'package:phone_master_pro/widgets/common.dart';
 
 import 'helpers.dart';
 
@@ -242,6 +243,122 @@ void main() {
     // Honest limitation copy: the app does not flash phones itself.
     expect(find.textContaining('workstation').evaluate(), isNotEmpty);
     await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets(
+      'download tracker: track firmware, update status/checksum, add and remove entries',
+      (tester) async {
+    final db = await _startApp(tester, kv: _guestKv);
+    final container =
+        tester.element(find.byType(PhoneMasterProApp)).readProviderContainer();
+    final repo = container.read(workshopRepositoryProvider);
+
+    // Library -> Firmware center -> first Pixel firmware record.
+    await tester.tap(find.text('Library').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Firmware center'));
+    await tester.pumpAndSettle();
+    expect(find.text('Firmware center'), findsWidgets);
+
+    final firmwareCard = find.textContaining('Pixel 6 (oriole)').first;
+    await tester.scrollUntilVisible(firmwareCard, 200,
+        scrollable: find.byType(Scrollable).last);
+    await tester.pumpAndSettle();
+    await tester.tap(firmwareCard);
+    await tester.pumpAndSettle();
+    expect(find.text('Firmware record'), findsWidgets);
+
+    // Track the firmware: one local record, queued for sync, nothing downloaded.
+    final track = find.text('Track this firmware');
+    await tester.scrollUntilVisible(track, 200,
+        scrollable: find.byType(Scrollable).last);
+    await tester.pumpAndSettle();
+    await tester.tap(track);
+    await tester.pumpAndSettle();
+    expect(find.text('Download tracker'), findsWidgets);
+    expect(find.text('To fetch'), findsWidgets);
+
+    var records = await repo.downloads(kGuestUserId);
+    expect(records, hasLength(1));
+    expect(records.single.kind, 'firmware');
+    expect(records.single.status, 'queued');
+    expect(records.single.checksumVerified, isNull);
+    expect(records.single.entityId, isNotNull);
+    // One queue entry for the download row itself plus its audit trail entry.
+    expect(await db.pendingCount(), 2);
+
+    // Update the status through the tracker's bottom sheet.
+    await tester.tap(find.text('Update status'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Fetching on workstation').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Fetching on workstation'), findsWidgets);
+    records = await repo.downloads(kGuestUserId);
+    expect(records.single.status, 'downloading');
+
+    // Add a manual entry that carries a checksum.
+    await tester.tap(find.text('Track a download').first);
+    await tester.pumpAndSettle();
+    expect(find.text('What do you need to fetch?'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextFormField, 'Title *'),
+        'Pixel 6 schematic notes');
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Official source URL'),
+        'https://example.com/pixel6-schematic.pdf');
+    final sha256 = 'a' * 64;
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Expected checksum (optional)'),
+        sha256);
+    await tester.pump();
+    final addButton = find.text('Add to download tracker');
+    await tester.scrollUntilVisible(addButton, 250,
+        scrollable: find.byType(Scrollable).last);
+    await tester.pumpAndSettle();
+    await tester.tap(addButton);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Pixel 6 schematic notes'), findsOneWidget);
+    expect(find.text('Checksum not checked'), findsOneWidget);
+    records = await repo.downloads(kGuestUserId);
+    expect(records, hasLength(2));
+    final manual =
+        records.firstWhere((d) => d.kind == 'firmware' && d.entityId == null);
+    expect(manual.status, 'queued');
+    expect(manual.checksum, sha256);
+    expect(manual.checksumAlgorithm, 'SHA-256');
+
+    // Record the checksum result.
+    await tester.tap(find.text('Checksum result'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Matches the official checksum'));
+    await tester.pumpAndSettle();
+    expect(find.text('Checksum matched'), findsWidgets);
+    records = await repo.downloads(kGuestUserId);
+    expect(
+        records.singleWhere((d) => d.id == manual.id).checksumVerified, isTrue);
+
+    // Remove the manual entry from its own card.
+    final manualCard = find.ancestor(
+        of: find.text('Pixel 6 schematic notes'),
+        matching: find.byType(AppCard));
+    final removeButton =
+        find.descendant(of: manualCard, matching: find.text('Remove'));
+    await tester.scrollUntilVisible(removeButton, 200,
+        scrollable: find.byType(Scrollable).last);
+    await tester.pumpAndSettle();
+    await tester.tap(removeButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pixel 6 schematic notes'), findsNothing);
+    records = await repo.downloads(kGuestUserId);
+    expect(records, hasLength(1));
+    expect(records.single.checksumVerified, isNull);
+
+    // Let the debounced auto-sync timer and snack bars expire cleanly.
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
   });
 }
 
