@@ -58,6 +58,17 @@ is bundled. `apksigner verify` passes with v1 + v2 schemes; the signer is `CN=An
 (expected — release is debug-signed, see SECURITY.md). The APKs have **not** been installed or
 launched on a phone or emulator.
 
+> **APK hashes vary between CI runs.** Flutter/Android builds are not byte-reproducible (timestamps
+> and zip ordering differ), so the hashes above apply only to run 52542937360. The APKs attached to
+> [release v1.0.0](https://github.com/saidburte-netizen/Fami-fr/releases/tag/v1.0.0) were rebuilt and
+> uploaded by CI run 52549320747 (`workflow_dispatch`, commit `f861d7e`, all three jobs green) and
+> ship their own `SHA256SUMS.txt`:
+>
+> - `PhoneMasterPro-1.0.0-debug.apk` — 201,167,652 bytes — `7c4e317d2c9397ab51c0909ab677acc227deffe2b8d1cdb0b6c4ff5b592ec675`
+> - `PhoneMasterPro-1.0.0-release-debugsigned.apk` — 59,954,037 bytes — `196e84ff8c7275dd02d638d89d010e96ca77c587b3b0497f1439f686bfea8dcc`
+>
+> GitHub's asset digest field for both uploaded files matches those SHA-256 values.
+
 ## Automated test suite (`flutter test`)
 
 All tests run on the host without a device. SQLite is opened through `sqflite_common_ffi`
