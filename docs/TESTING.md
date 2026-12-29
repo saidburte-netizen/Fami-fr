@@ -15,13 +15,52 @@ Environment: Ubuntu 24.04 aarch64, Flutter 3.24.5 (Dart 3.5.4), JDK 17, Android 
 | Static analysis | `flutter analyze` | Pass — No issues found! |
 | Automated tests | `flutter test` | Pass — 51 tests |
 | Postgres migrations + seed + RLS | `PGPORT=5433 ./scripts/validate_migrations.sh` | Pass (local shim; see below) |
-| Debug APK | `flutter build apk --debug --no-pub` | **Pass in CI** — 201,167,654 bytes (201.2 MB) |
-| Release APK | `flutter build apk --release --no-pub` | **Pass in CI** — 59,954,038 bytes (60.0 MB), debug-signed |
-| CI workflow | GitHub Actions run [52542937360](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52542937360) on `feat/phone-master-pro` | **Green** — Flutter job (format, analyze, tests, both APK builds, artifact upload) and Postgres job both succeeded |
+| Debug APK | `flutter build apk --debug --no-pub` | **Pass in CI** — `PhoneMasterPro-1.1.0-debug.apk`, 201,200,230 bytes (201.2 MB) |
+| Release APK | `flutter build apk --release --no-pub` | **Pass in CI** — `PhoneMasterPro-1.1.0-release-debugsigned.apk`, 60,299,021 bytes (60.3 MB), debug-signed |
+| CI workflow | `.github/workflows/ci.yml` — latest: tag `v1.1.0` run [52559382458](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52559382458) | **Green** — Flutter job (format, analyze, 51 tests, both APK builds), release-assets job (APKs attached to Release v1.1.0) and Postgres job all succeeded |
 | Real-device run | — | **Not executed** (no device or emulator available) |
 | Live Supabase sync | — | **Not executed** (no project credentials) |
 
-### Latest run — 2026-12-29
+### v1.1.0 — Download tracker (2026-12-29)
+
+Code commit `a7baa76` → docs/CI commit `12b52ad` → merged to `main` as `3982fad` (PR #3) → tag and
+GitHub Release [`v1.1.0`](https://github.com/saidburte-netizen/Fami-fr/releases/tag/v1.1.0) on
+`3982fad`.
+
+Local sandbox (same environment as the v1.0.0 run below):
+
+- `flutter pub get` OK; `dart format --set-exit-if-changed lib test` → 56 files, 0 changed;
+  `flutter analyze` → No issues found!; `flutter test` → **51 tests passed** (47 previous + 3
+  download-model tests + 1 download-tracker widget flow);
+  `scripts/validate_migrations.sh` on PostgreSQL 16 (port 5433) → migration, seed twice and the
+  RLS suite passed.
+- The local APK build was not retried: the earlier attempt was stopped after 45+ minutes of
+  memory/disk contention. APKs for this release were built and verified in CI.
+
+GitHub Actions:
+
+| Run | Trigger / commit | Result |
+| --- | --- | --- |
+| [52556342660](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52556342660) | push `feat/phone-master-pro` `a7baa76` | Flutter + Postgres green |
+| [52557755626](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52557755626) (push) and [52557795834](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52557795834) (PR #3) | `12b52ad` | Flutter + Postgres green |
+| [52559382458](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52559382458) | tag `v1.1.0` on `3982fad` | **all three jobs green** — Flutter (format, analyze, 51 tests, debug + release APK), Postgres, Attach APKs to GitHub Release |
+
+APKs built by the tag run (artifact `phone-master-pro-apks`, 123,679,232 bytes zip) and attached to
+the release:
+
+| File | Size | SHA-256 (matches `SHA256SUMS.txt` and GitHub asset digest) |
+| --- | --- | --- |
+| `PhoneMasterPro-1.1.0-release-debugsigned.apk` | 60,299,021 bytes | `42522af8a71d66f35d66806f2d1a3f11a1278a208beebb629f30c94be84d1c97` |
+| `PhoneMasterPro-1.1.0-debug.apk` | 201,200,230 bytes | `a6c5ad5eb62915b295272e031d9e9636d44c717e508a27e7267e589eb5b8f00d` |
+
+The downloaded artifact was checked with `sha256sum -c SHA256SUMS.txt` (both OK). `apkanalyzer` on
+the release APK: package `com.phonemasterpro.app`, versionName `1.1.0`, versionCode `2`, minSdk
+`23`, targetSdk `34`, compileSdk `36`; `assets/flutter_assets/assets/seed/catalog.json` is bundled.
+`apksigner verify` passes for the release APK (v1 + v2 schemes, signer `CN=Android Debug`, expected
+for a debug-signed release) and for the debug APK. Neither APK has been installed or launched on a
+phone or emulator.
+
+### v1.0.0 — initial app (commit `950e4d1`)
 
 Local environment (Ubuntu 24.04 aarch64, sandbox with 7 GB RAM and a nearly full overlay disk):
 

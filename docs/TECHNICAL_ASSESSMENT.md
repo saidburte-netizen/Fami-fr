@@ -11,8 +11,9 @@ inspection, with an optional Supabase backend for accounts and multi-device sync
 
 - Code quality: format-clean, analyzer-clean, 51 automated tests passing, Postgres migrations and
   RLS validated on PostgreSQL 16 (locally and in CI). Debug and release APKs build and pass
-  signature/manifest inspection in GitHub Actions CI (runs 52542937360 and later); the local sandbox
-  Gradle rebuild did not complete due to memory/disk contention (details in TESTING.md).
+  signature/manifest inspection in GitHub Actions CI (v1.0.0 in run 52542937360; v1.1.0 in tag run
+  52559382458, attached to the GitHub Release); the local sandbox Gradle rebuild did not complete
+  due to memory/disk contention (details in TESTING.md).
 - Scope honesty: everything destructive (flashing, EDL/BROM transfer, FRP/lock bypass) is
   deliberately absent; the app documents workstation workflows instead.
 - **Not yet proven in the field**: no physical Android phone and no live Supabase project were
