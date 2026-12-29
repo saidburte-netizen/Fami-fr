@@ -139,11 +139,15 @@ Current verified results (local sandbox Ubuntu 24.04 aarch64 + GitHub Actions, F
 - `flutter test` — 51 tests passing (core safety/unit, download-tracker model/constraint checks,
   SQLite repositories, sync engine with a fake gateway, widget flows including the download tracker)
 - `scripts/validate_migrations.sh` against PostgreSQL 16 (local shim, port 5433, and CI) — passed
-- APK builds — debug (201.2 MB) and release (60.0 MB, debug-signed) built and verified in
-  [GitHub Actions run 52542937360](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52542937360).
-  The local sandbox Gradle rebuild was stopped after 45+ minutes of memory/disk contention, so local
-  build completion is not claimed. Sizes, SHA-256 hashes and full evidence are in
+- APK builds — debug (201.2 MB) and release (60.3 MB, debug-signed) built and verified in GitHub
+  Actions (Flutter job green for v1.0.0 in run 52542937360 and for **v1.1.0** in tag run
+  [52559382458](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52559382458)). The local
+  sandbox Gradle rebuild was stopped after 45+ minutes of memory/disk contention, so local build
+  completion is not claimed. Sizes, SHA-256 hashes and full evidence are in
   **[docs/TESTING.md](docs/TESTING.md)**.
+- Release APKs — attached to [release v1.1.0](https://github.com/saidburte-netizen/Fami-fr/releases/tag/v1.1.0)
+  (`PhoneMasterPro-1.1.0-release-debugsigned.apk`, `PhoneMasterPro-1.1.0-debug.apk`,
+  `SHA256SUMS.txt`); v1.0.0 assets remain on [release v1.0.0](https://github.com/saidburte-netizen/Fami-fr/releases/tag/v1.0.0).
 
 ---
 
