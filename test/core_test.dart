@@ -381,5 +381,39 @@ void main() {
       final e = RemoteException('Nope');
       expect(e.toString(), 'Nope');
     });
+
+    test(
+        'auth errors become clear messages about missing accounts and failures',
+        () {
+      // Wrong password and unknown account share one non-enumerating message that
+      // explains accounts are created by the project administrator.
+      for (final raw in [
+        'Invalid login credentials',
+        'invalid_credentials',
+        'User not found',
+        'user_not_found: no account for this email',
+      ]) {
+        final msg = authErrorMessage(raw);
+        expect(msg, contains('no account exists for this email'), reason: raw);
+        expect(msg, contains('incorrect'), reason: raw);
+        expect(msg, contains('project administrator'), reason: raw);
+      }
+
+      expect(
+          authErrorMessage('Email not confirmed'), contains('not confirmed'));
+      expect(
+          authErrorMessage('Unable to validate email address: invalid format'),
+          contains('valid email'));
+      expect(authErrorMessage('Email rate limit exceeded'),
+          contains('Too many attempts'));
+      expect(authErrorMessage('Failed host lookup: example.supabase.co'),
+          contains('No connection to the server'));
+      expect(authErrorMessage('SocketException: Connection reset'),
+          contains('No connection to the server'));
+
+      // Unknown and empty messages still produce something presentable.
+      expect(authErrorMessage('Something unexpected'), 'Something unexpected');
+      expect(authErrorMessage('   '), contains('Authentication failed'));
+    });
   });
 }

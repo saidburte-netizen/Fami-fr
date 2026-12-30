@@ -9,11 +9,16 @@ Phone Master Pro is a **complete, working, offline-first Flutter application** f
 intake, customer/job tracking, catalog reference, guided symptom triage and read-only USB/ADB
 inspection, with an optional Supabase backend for accounts and multi-device sync.
 
-- Code quality: format-clean, analyzer-clean, 51 automated tests passing, Postgres migrations and
+- Code quality: format-clean, analyzer-clean, 66 automated tests passing, Postgres migrations and
   RLS validated on PostgreSQL 16 (locally and in CI). Debug and release APKs build and pass
   signature/manifest inspection in GitHub Actions CI (v1.0.0 in run 52542937360; v1.1.0 in tag run
-  52559382458, attached to the GitHub Release); the local sandbox Gradle rebuild did not complete
-  due to memory/disk contention (details in TESTING.md).
+  52559382458, attached to the GitHub Release; v1.2.0 results in TESTING.md); the local sandbox
+  Gradle rebuild did not complete due to memory/disk contention (details in TESTING.md).
+- Authentication is administrator-controlled (v1.2.0): there is no public registration anywhere in
+  the app; the project owner creates accounts in Supabase Authentication, a database trigger
+  grants every new account the administrator role, existing accounts are backfilled, and admin
+  access is verified against `public.user_roles` on every sign-in/refresh (never from a local
+  flag), with RLS as the server-side enforcement point.
 - Scope honesty: everything destructive (flashing, EDL/BROM transfer, FRP/lock bypass) is
   deliberately absent; the app documents workstation workflows instead.
 - **Not yet proven in the field**: no physical Android phone and no live Supabase project were
@@ -25,11 +30,12 @@ inspection, with an optional Supabase backend for accounts and multi-device sync
 | Area | Evidence |
 | --- | --- |
 | Static quality | `dart format --set-exit-if-changed lib test` clean; `flutter analyze` → No issues found! |
-| Core logic & safety | `test/core_test.dart`: ids, validators (https-only), formatters, diagnostic checkpoint rule, USB mode classification, getprop/ADB banner parsing |
+| Core logic & safety | `test/core_test.dart`: ids, validators (https-only), formatters, diagnostic checkpoint rule, USB mode classification, getprop/ADB banner parsing, `authErrorMessage()` mappings for wrong password / unknown account / unconfirmed email / rate limit / network |
 | Local database | `test/database_test.dart`: real SQLite via FFI, seed counts, idempotent seeding, persistence across reopen, catalog/workshop repositories, admin firmware archive/restore, guest claim |
+| Auth controller | `test/auth_test.dart` + `test/fake_gateway.dart`: role read from the gateway/database on sign-in and refresh (grant and revoke), stale `profile_is_admin` ignored and purged, restored session starts non-admin until verified, fail-closed on role-check failure, failed sign-in message, sign-out clears state, password reset delegation |
 | Sync engine | `test/sync_service_test.dart`: fake gateway, restart persistence, two-device propagation, LWW conflicts, soft/hard deletes, guest skip/claim, retry after failure, row isolation |
-| UI flows | `test/widget_test.dart`: onboarding → offline guest workspace, offline job creation + queueing, checkpoint-gated diagnosis → saved result, library search + Flashing Center |
-| Backend SQL | `scripts/validate_migrations.sh` on PostgreSQL 16: 3 migrations, seed twice (idempotent), RLS suite, 25 tables |
+| UI flows | `test/widget_test.dart`: onboarding → offline guest workspace, offline job creation + queueing, checkpoint-gated diagnosis → saved result, library search + Flashing Center, download tracker, and auth flows (no public sign-up / legacy `/register` and `/signup` redirect, password recovery, failed sign-in message, admin sign-in → sign-out, non-admin role gate + Re-check access, guest profile offers sign-in only) |
+| Backend SQL | `scripts/validate_migrations.sh` on PostgreSQL 16: 4 migrations, seed twice (idempotent), RLS suite, 25 tables; trigger grants `admin` to new `auth.users` rows, re-running the admin migration backfills demoted/role-less accounts, JWT role-claim spoofing is denied |
 | Android packaging | **Pass in CI** — both `flutter build apk --debug` (201.2 MB) and `--release` (60.0 MB, debug-signed) succeeded on a GitHub-hosted runner; APKs verified with `apksigner`/`apkanalyzer`; local sandbox build was stopped after 45+ min of resource contention and is not claimed |
 
 Exact counts: 12 brands, 19 processors, 11 devices (with 11 device–processor links), 4 verified
@@ -46,11 +52,17 @@ workflow references.
    compiles into the APK, but no cabled phone was attached here. ADB implementations vary across
    OEMs and Android versions; expect to debug edge cases (interface claiming, USB 3 hubs, devices
    that switch modes, or phones that require a different auth step) during hardware bring-up.
-2. **Live Supabase.** RLS was tested against PostgreSQL 16 with a shim for `auth`/`storage`; hosted
-   PostgREST, GoTrue tokens and the real `auth.uid()` have not been exercised. The `SupabaseGateway`
-   uses standard PostgREST upserts and selects and is expected to work, but a first live run may
-   reveal column/type mismatches or policy details (for example `updated_at` formatting on upsert).
-   Treat the first hosted integration as a test milestone.
+2. **Live Supabase (including administrator-controlled auth).** RLS, the new-user trigger, the
+   admin backfill and the RLS denial paths were tested against PostgreSQL 16 with a shim for
+   `auth`/`storage`; hosted PostgREST, GoTrue tokens and the real `auth.uid()` have not been
+   exercised. Account creation by the owner in the Supabase Dashboard, the hosted trigger firing
+   there, sign-in/sign-out/password-reset against the Auth service, and the Dashboard's **Allow
+   new users to sign up** switch (which must be off and is outside this repository) remain to be
+   verified on a live project. The app-side auth flows are covered by widget/controller tests with
+   a scripted gateway (`test/fake_gateway.dart`), not against the hosted Auth API. The
+   `SupabaseGateway` uses standard PostgREST upserts and selects and is expected to work, but a
+   first live run may reveal column/type mismatches or policy details (for example `updated_at`
+   formatting on upsert). Treat the first hosted integration as a test milestone.
 3. **On-device Keystore.** `flutter_secure_storage` and the Kotlin Android Keystore code compile,
    but key creation/persistence was not executed on a real device or emulator.
 4. **End-to-end UI on Android.** Widget tests cover key flows on the host; scrolling, keyboard
@@ -64,7 +76,8 @@ workflow references.
 | Capability | State | Notes |
 | --- | --- | --- |
 | Offline guest workspace | Implemented, tested | No account needed; full local functionality |
-| Supabase email auth (sign-up, sign-in, reset) | Implemented; not live-tested | Reset sends Supabase email; link opens in browser |
+| Administrator-controlled auth (sign-in, sign-out, password reset; no public sign-up) | Implemented, tested with a scripted gateway + SQL; not live-tested | Accounts are created only by the project owner in Supabase Authentication; registration screen/route/buttons and `signUp` are removed; old `/register` and `/signup` links redirect to sign-in; reset sends a Supabase email whose link opens in the browser |
+| Administrator role from the database | Implemented, tested (controller, widget gate, Postgres trigger/backfill/RLS); not live-tested | `on_auth_user_created` grants `admin` to every new `auth.users` row; migration backfills existing accounts; no technician auto-creation; app reads `user_roles` on sign-in/refresh and fails closed; **owner must disable "Allow new users to sign up" in the Supabase Dashboard** |
 | Local SQLite catalog + seeding | Implemented, tested | 16 catalog tables; idempotent versioned seed |
 | Search across catalog | Implemented, tested | Devices, processors, guides, fault codes |
 | Processors & devices reference | Implemented | Device ↔ processor links, filters |
@@ -124,7 +137,15 @@ Trade-offs and weak spots:
 ## 6. Security and privacy assessment
 
 - RLS is enabled on all 25 tables and tested: owner-only workshop rows, admin-only catalog writes,
-  append-only audit logs, no role self-escalation, per-user storage folders.
+  append-only audit logs, no role self-escalation, per-user storage folders, and denial for a
+  demoted account even when its JWT claims carry admin role hints.
+- There is no public account creation in the app; every account is created manually by the owner
+  and is an administrator by database trigger. The critical operational control is therefore the
+  Supabase Dashboard setting **Allow new users to sign up = off** (not enforceable from SQL or this
+  repository — see SECURITY.md); an account that must lose admin rights can be demoted in
+  `public.user_roles` and is then blocked by RLS.
+- Admin UI state comes only from a database-verified role (`isAdmin` is never cached locally);
+  forging it in the client would only reveal buttons, because RLS rejects the writes.
 - The app only uses the anon key; `service_role` is never referenced.
 - Validators reject non-HTTPS URLs.
 - USB channel is read-only and permission-gated.
@@ -137,7 +158,10 @@ Trade-offs and weak spots:
 
 1. **Hardware bring-up**: install `app-debug.apk` on a phone, test enumeration with 2–3 target
    phones in ADB / fastboot / MTP / EDL modes; fix OEM-specific ADB handshake issues.
-2. **Hosted backend smoke test**: create a Supabase project, apply migrations + seed, run the
+2. **Hosted backend smoke test**: create a Supabase project, apply migrations + seed, turn **Allow
+   new users to sign up** off in Authentication, create a user in Dashboard → Users (auto-confirm)
+   and confirm the trigger inserted an `admin` row plus profile, sign in / reset password / sign
+   out in the app, confirm a demoted account is refused catalog writes, run the
    two-device scenario in SUPABASE_SETUP.md section 7, and add an integration test using a test
    project.
 3. **Release engineering**: private signing key in CI secrets, build an AAB, enable R8 with rules,

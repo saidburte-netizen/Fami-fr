@@ -63,16 +63,6 @@ class FakeGateway implements RemoteGateway {
       RemoteUser(id: userId!, email: email);
 
   @override
-  Future<SignUpOutcome> signUp(
-          {required String email,
-          required String password,
-          required String fullName,
-          required String workshopName}) async =>
-      SignUpOutcome(
-          user: RemoteUser(id: userId!, email: email, fullName: fullName),
-          needsEmailConfirmation: false);
-
-  @override
   Future<void> resetPassword(String email) async {}
   @override
   Future<void> signOut() async {}

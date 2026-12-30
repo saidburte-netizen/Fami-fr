@@ -13,7 +13,7 @@ Environment: Ubuntu 24.04 aarch64, Flutter 3.24.5 (Dart 3.5.4), JDK 17, Android 
 | Dependencies | `flutter pub get` | Pass |
 | Formatting | `dart format --set-exit-if-changed lib test` | Pass (clean) |
 | Static analysis | `flutter analyze` | Pass — No issues found! |
-| Automated tests | `flutter test` | Pass — 51 tests |
+| Automated tests | `flutter test` | Pass — 66 tests |
 | Postgres migrations + seed + RLS | `PGPORT=5433 ./scripts/validate_migrations.sh` | Pass (local shim; see below) |
 | Debug APK | `flutter build apk --debug --no-pub` | **Pass in CI** — `PhoneMasterPro-1.1.0-debug.apk`, 201,200,230 bytes (201.2 MB) |
 | Release APK | `flutter build apk --release --no-pub` | **Pass in CI** — `PhoneMasterPro-1.1.0-release-debugsigned.apk`, 60,299,021 bytes (60.3 MB), debug-signed |
@@ -128,6 +128,11 @@ in `test/helpers.dart`.
   product 0x9008), MediaTek BROM, Samsung, Apple, UNISOC, unknown vendor-only devices, plus
   `getprop` output and ADB banner parsing.
 - `RemoteException` exposes a user-presentable message.
+- `authErrorMessage()` maps raw Supabase Auth errors to clear user-facing text: wrong password,
+  unknown account / `user not found` and `invalid_credentials` share one message that does not
+  reveal whether an email exists and explains that accounts are created by the project
+  administrator; unconfirmed email, invalid email format, rate limiting, network failures, empty
+  input and unknown messages are also covered.
 - Download tracker model: `kDownloadKinds` / `kDownloadStatuses` are checked against the
   `downloads.kind` and `downloads.status` check constraints parsed from the SQL migration;
   `DownloadRecord.fromMap` falls back on values the database would reject; `copyWith` records a
@@ -152,6 +157,26 @@ in `test/helpers.dart`.
   diagnostic sessions are local-only and never queued; guest data summary and claim re-owns rows
   and queues them.
 
+### `test/auth_test.dart` — administrator-controlled authentication controller
+
+Uses `ScriptedGateway` (`test/fake_gateway.dart`), a configurable `RemoteGateway` whose `admin`
+flag stands in for the `public.user_roles` row and which counts every role check. A stale
+`profile_is_admin = 1` value is seeded in SQLite to prove it is never trusted.
+
+1. Sign-in loads the role from the gateway/database, ignores and purges the local role hint;
+   `refreshProfile()` re-reads the role after it is granted and after it is revoked on the server.
+2. Sign-in stores no admin role in local storage; after revocation the next sign-in is non-admin.
+3. A restored online session starts with `isAdmin = false` and is verified with the database before
+   admin access turns on.
+4. If the role check fails on restore, admin access stays off (fail closed) until a later refresh
+   succeeds.
+5. If the role check fails during sign-in, sign-in fails closed and stays signed out.
+6. A failed sign-in returns the clear message, stays signed out and not busy; an unconfigured
+   backend explains what is missing without calling the gateway.
+7. Sign-out clears the session, role, cached profile and legacy keys and calls the gateway.
+8. Password reset is delegated to the backend; its success, errors and unconfigured state are
+   surfaced.
+
 ### `test/sync_service_test.dart` — sync engine with fake gateways
 
 Uses an in-memory `FakeGateway` (plus a deliberately leaky gateway to prove isolation):
@@ -170,6 +195,20 @@ Uses an in-memory `FakeGateway` (plus a deliberately leaky gateway to prove isol
 ### `test/widget_test.dart` — end-to-end UI flows (no device)
 
 - First-run onboarding → login screen → **Continue offline** → guest dashboard.
+- Sign-in screen has no public account creation: no Create account / Sign up / Register text, the
+  "no self-registration" note is shown, and navigating to legacy `/register` or `/signup` stays on
+  the sign-in screen.
+- Password recovery opens from **Forgot password?**, sends the reset link to the backend, shows
+  "Check your inbox" and returns to sign-in.
+- A failed sign-in shows the inline "Could not sign in" callout with the clear message and stays
+  on the sign-in screen (not signed in, not admin).
+- An administrator signs in (role verified through the gateway), sees the Admin pill and the
+  Administrator badge on Profile, signs out through the confirmation dialog and lands back on
+  sign-in with no session or role.
+- A signed-in account without the admin role sees no Admin pill; direct navigation to the firmware
+  editor shows "Administrator access required" with no form; once the database grants the role,
+  **Re-check access** verifies it and unlocks the editor.
+- The guest Profile screen offers **Sign in** only (no account-creation button).
 - Guest creates a repair job offline; it is persisted, shown in the list and queued
   (`pendingCount == 2` for the job and its history row).
 - Recovery Assistant: **completely dead** procedure → checkpoint confirmation is required before
@@ -192,15 +231,27 @@ Uses an in-memory `FakeGateway` (plus a deliberately leaky gateway to prove isol
 1. `supabase/tests/00_shim.sql` creates stand-ins for the Supabase-managed schemas (`auth.users`,
    `auth.uid()`, `storage.buckets`, `storage.objects`, `storage.foldername`, roles `anon`,
    `authenticated`, `service_role`).
-2. Applies `supabase/migrations/20261228000100_schema.sql`, `…000200_rls.sql`, `…000300_storage.sql`.
+2. Applies `supabase/migrations/20261228000100_schema.sql`, `…000200_rls.sql`, `…000300_storage.sql`
+   and `…20261230000100_admin_auth.sql`.
 3. Runs `supabase/seed.sql` **twice** to prove idempotency.
 4. Runs `supabase/tests/01_rls_test.sql` in a rolled-back transaction. It checks:
    - RLS is enabled on every public table;
-   - the new-user trigger creates profiles and technician roles;
-   - technicians can create and read their own rows but cannot insert rows owned by another user;
+   - **new accounts become administrators automatically**: fixture `auth.users` rows are inserted
+     with no manual role writes, and the trigger produces a profile and an `admin` row for each
+     one (3 profiles, 3 `admin` roles, 0 technicians); `user_roles.role` defaults to `admin`;
+   - **existing accounts are backfilled**: after demoting everyone to `technician` and deleting
+     one role row and profile, the test re-runs `20261230000100_admin_auth.sql` inside the
+     transaction and asserts every account is restored as `admin` with a profile, proving the
+     migration is idempotent and repairs legacy data;
+   - inserting a new `auth.users` row after the migration fires the re-created trigger and grants
+     `admin`, then the row is removed and the counts are verified;
+   - technicians (explicitly demoted or role-less in the test) can create and read their own rows
+     but cannot insert rows owned by another user;
    - duplicate favorites are rejected by the unique constraint;
    - audit logs are append-only and only visible to the owner;
-   - catalog writes and privilege escalation through `user_roles` are blocked for technicians;
+   - catalog writes and privilege escalation through `user_roles` are blocked for non-admins,
+     **even when the request JWT claims `role: admin` / `is_admin: true`** — only the
+     `user_roles` row counts;
    - anonymous access cannot read customer data;
    - a second technician cannot read the first technician's data;
    - an admin can manage the catalog and roles, and can read profiles;
@@ -240,21 +291,23 @@ Notes from this environment:
 | --- | --- | --- |
 | USB host enumeration, permission prompt, mode classification on real hardware | No Android phone/OTG hardware attached | Install the debug APK on a phone, open Devices → Connected devices, plug in a test phone with different cables/modes and compare with `lsusb` on a workstation |
 | ADB probe (`probeAdb`) against a real phone | No device; needs USB debugging enabled and RSA authorization on the target | Connect your own phone, tap **Grant USB access**, accept the RSA prompt on the phone, then tap **Probe with ADB (read-only getprop)**; verify model/build/SoC hints |
-| Live Supabase sign-up, sign-in, reset, sync | No hosted project or credentials | Follow [SUPABASE_SETUP.md](SUPABASE_SETUP.md) sections 2–7 and repeat the two-device scenario |
+| Hosted Supabase auth (Dashboard account creation → admin trigger, sign-in, sign-out, password reset, sync) and the Dashboard's "Allow new users to sign up" switch | No hosted project or credentials; the app-side flows were tested with `ScriptedGateway` and the database side on local Postgres 16 with the auth shim | Follow [SUPABASE_SETUP.md](SUPABASE_SETUP.md) sections 2–7, keep **Allow new users to sign up** off, create accounts in Dashboard → Users → Add user, repeat the two-device scenario |
 | Android Keystore-backed secure storage on device | Plugin compiles; runtime Keystore only exists on Android | Save server config in Settings, restart the app, verify configuration persists |
 | Notification/background behaviour, battery savers, OEM process killers | No device | Manual soak test with scheduled sync and queued edits |
 | Deep link / password-reset redirect | Reset flow asks the user to use the emailed link in a browser | Configure redirect URLs in Supabase Auth if a deep link flow is added |
 
 ## Reproducing everything in CI
 
-`.github/workflows/ci.yml` defines two jobs:
+`.github/workflows/ci.yml` defines three jobs:
 
 - **`flutter`** — on `ubuntu-latest`: checkout, JDK 17 (Temurin), Flutter 3.24.5, `flutter pub get`,
   `dart format --set-exit-if-changed lib test`, `flutter analyze`, `flutter test`,
-  `flutter build apk --debug --no-pub`, `flutter build apk --release --no-pub`, then uploads both
-  APKs as workflow artifacts.
+  `flutter build apk --debug --no-pub`, `flutter build apk --release --no-pub`, writes
+  `SHA256SUMS.txt` next to the APKs and uploads them as the `phone-master-pro-apks` artifact.
 - **`postgres`** — a `postgres:16` service container; checks out the repo, installs the PostgreSQL
   client, then runs `./scripts/validate_migrations.sh` with `PGHOST=127.0.0.1 PGPORT=5432
   PGUSER=postgres PGPASSWORD=postgres`.
+- **`release-assets`** — on version tags `v*` (or `workflow_dispatch` with `release_tag`): downloads
+  the Flutter artifact and attaches the APKs plus `SHA256SUMS.txt` to the GitHub Release.
 
 Run the same commands locally before pushing to keep the pipeline green.

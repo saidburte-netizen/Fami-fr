@@ -43,6 +43,12 @@ of scope for this project.
 - The app only accepts a Supabase **project URL** and the **anon (publishable)** key. The UI warns
   the user not to paste the `service_role` key. Data protection relies on RLS, not on hiding the
   anon key.
+- **Public sign-up must be disabled in the Supabase Dashboard** (Authentication → Sign In /
+  Providers → *Allow new users to sign up* off). Migration 0004 grants the administrator role to
+  every new `auth.users` row, so if the hosted sign-up endpoint were left enabled, anyone holding
+  the public anon key could create an administrator account through the Auth API. The Flutter app
+  contains no sign-up UI, route or gateway method; the Dashboard switch closes the direct API
+  path. This setting is outside the repository and must be verified on the live project.
 - The URL and anon key entered in Settings are stored with `flutter_secure_storage` 9.2.4
   (Android Keystore-backed encryption at rest), under the keys `pmp_supabase_url` and
   `pmp_supabase_anon_key`.
@@ -59,28 +65,49 @@ of scope for this project.
 
 All 25 tables in the `public` schema have Row Level Security enabled. Summary:
 
-| Data | anon | technician (`authenticated`) | admin (`user_roles.role = 'admin'`) |
+| Data | anon | authenticated non-admin (`technician` or no role row) | admin (`user_roles.role = 'admin'`) |
 | --- | --- | --- | --- |
 | Shared catalog (16 tables) | read public rows (firmware: non-deleted only; announcements: active only; settings: `is_public`) | same | read + insert / update / delete |
 | `profiles` | none | select / insert / update own row | select all |
 | `user_roles` | none | select own row only | manage all |
 | Workshop tables: `customers`, `repair_jobs`, `repair_history`, `device_connections`, `downloads`, `favorites`, `audit_logs` | none | select / insert / update / delete rows where `user_id = auth.uid()` | own rows only |
-| Storage `repair-attachments` | none | objects under `<auth.uid()>/…` | same as technician unless also owner |
+| Storage `repair-attachments` | none | objects under `<auth.uid()>/…` | same as non-admin unless also owner |
 
 Details and caveats:
 
-- `is_admin()` is `security definer` with `set search_path = public`, and reads `user_roles` so
-  policies do not recurse. Execute is granted to `anon` and `authenticated`; the function only
-  returns a boolean for the current `auth.uid()`.
+- **Administrator-controlled accounts.** There is no public registration anywhere in the app:
+  `RegisterScreen`, `Routes.register`, the "Create account" buttons and `RemoteGateway.signUp`
+  were removed (legacy `/register` and `/signup` links redirect to sign-in or home). Accounts are
+  created only by the project owner in Supabase Authentication. `authErrorMessage()` turns
+  Supabase's `Invalid login credentials` (returned for both a wrong password and an unknown email)
+  into a clear message that names both causes and explains who creates accounts.
+- **Every account is an administrator, granted by the database.** Migration
+  `20261230000100_admin_auth.sql` makes `handle_new_user()` (the `on_auth_user_created` trigger on
+  `auth.users`) insert `(new.id, 'admin')` into `public.user_roles`, changes the `user_roles.role`
+  default to `admin`, and backfills `admin` for every existing `auth.users` account (plus a
+  missing profile). No trigger, default or migration creates technician accounts.
+  `technician` remains a valid value only so an administrator can explicitly demote an account;
+  it grants no admin rights.
+- **Role checks are database reads, never frontend values.** `SupabaseGateway.isAdmin()` queries
+  `public.user_roles` for `user_id = auth.uid() and role = 'admin'` on every call and propagates
+  errors. `AuthController` does not cache the role in SQLite (the legacy `profile_is_admin` key is
+  purged and never read); a restored session starts with `isAdmin = false` and is re-verified with
+  the database, so an offline or failed check leaves admin access off. Sign-in fails closed if the
+  role query fails. The firmware editor and admin catalog actions are only shown for the verified
+  role and offer **Re-check access** otherwise.
+- **RLS is still the enforcement point.** `is_admin()` is `security definer` with
+  `set search_path = public`, and reads `user_roles` so policies do not recurse. Execute is granted
+  to `anon` and `authenticated`; the function only returns a boolean for the current `auth.uid()`.
+  Forging `isAdmin` in the client only changes which buttons appear; admin-only catalog writes
+  still fail the `public.is_admin()` policies. RLS ignores role hints in JWT claims or request
+  settings.
 - `handle_new_user()` and `handle_user_email_change()` are `security definer` triggers on
-  `auth.users`; they only create/update the matching profile and a `technician` role.
-- A technician cannot escalate their role: `user_roles` has no insert/update policy for
-  non-admins and `user_id` is the primary key. Promote admins only from the SQL editor as project
-  owner.
+  `auth.users`; they only create/update the matching profile and the `admin` role row.
+- A non-admin cannot escalate their role: `user_roles` has no insert/update policy for
+  non-admins and `user_id` is the primary key. Only verified admins may manage roles.
 - Insert/update policies for workshop tables use `with check (user_id = auth.uid())`, so a client
   cannot create or move a row into another user's account.
-- `audit_logs` is append-only for technicians (select/insert own; no update/delete policy); admins
-  may read.
+- `audit_logs` is append-only (select/insert own; no update/delete policy); admins may read.
 - `favorites` has a unique index on `(user_id, entity_type, entity_id)`.
 - The sync service additionally rejects any remote row whose `user_id` does not match the signed-in
   user, as defense in depth (tested in `sync_service_test.dart`).
@@ -155,6 +182,16 @@ this environment; do that before relying on it in production.
 - **Rooted/jailbroken device**: an attacker with root can read app sandbox data and the SQLite DB;
   the app does not implement tamper detection or DB encryption. Use Android's file-based encryption
   and device locks.
+- **Public sign-up left enabled in Supabase (critical misconfiguration)**: the database trigger
+  promotes every new `auth.users` row to administrator. The app has no sign-up path, but anyone
+  with the project URL and anon key could call the Auth API directly while "Allow new users to
+  sign up" is on. Keep it off and re-check it after project changes; create accounts only through
+  the Dashboard / Admin API.
+- **Every account is an administrator by design**: create accounts only for trusted staff and
+  give each person their own account. A compromised account can edit shared catalog rows. Use
+  strong unique passwords, delete departed staff accounts in Supabase Auth, and demote an account
+  in `public.user_roles` if it must keep personal data but lose admin rights (RLS then blocks
+  catalog writes).
 - **Lost/stolen device**: Auth session and cached catalog/workshop data remain until sign-out or
   app data clear. Users should sign out on shared devices.
 - **Malicious catalog data from a compromised admin account**: admins can write catalog rows,

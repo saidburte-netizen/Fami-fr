@@ -71,6 +71,12 @@ class FirmwareCenterScreen extends ConsumerWidget {
       appBar: AppBar(
         title: const Text('Firmware center'),
         actions: [
+          if (auth.isOnline)
+            IconButton(
+                tooltip: 'Re-check administrator access',
+                onPressed: () =>
+                    ref.read(authControllerProvider.notifier).refreshProfile(),
+                icon: const Icon(Icons.verified_user_outlined)),
           if (auth.isAdmin)
             IconButton(
                 tooltip: 'Add firmware record',
@@ -844,11 +850,16 @@ class _FirmwareEditScreenState extends ConsumerState<FirmwareEditScreen> {
     if (!auth.isAdmin) {
       return Scaffold(
         appBar: AppBar(title: const Text('Firmware editor')),
-        body: const EmptyState(
+        body: EmptyState(
           icon: Icons.admin_panel_settings_outlined,
           title: 'Administrator access required',
-          message:
-              'Firmware records are shared catalog data. Only accounts with the admin role can add or edit them; row-level security on the server enforces the same rule.',
+          message: auth.isGuest
+              ? 'Firmware records are shared catalog data. Sign in with an account created by the project administrator to add or edit them; row-level security on the server enforces the same rule.'
+              : 'Firmware records are shared catalog data. Admin access is verified against the database (public.user_roles), and row-level security on the server enforces the same rule for every change. If your role was just granted, check again.',
+          actionLabel: auth.isOnline ? 'Re-check access' : null,
+          onAction: auth.isOnline
+              ? () => ref.read(authControllerProvider.notifier).refreshProfile()
+              : null,
         ),
       );
     }

@@ -23,7 +23,7 @@ Supabase are optional and can be configured later in **More → Settings** (or a
 
 | Area | What it does |
 | --- | --- |
-| **Onboarding & auth** | Welcome tour, sign in / register / password reset with Supabase, or **Continue offline** to open a guest workspace immediately. |
+| **Onboarding & auth** | Welcome tour, sign in / sign out / password reset for **administrator-created accounts** with Supabase, or **Continue offline** to open a guest workspace immediately. There is no public registration: the project owner creates every account in Supabase Authentication, a database trigger grants the administrator role, and admin access is verified against the database (never a local flag). |
 | **Dashboard** | Active job and ready-for-pickup counts, catalog highlights, announcements from the catalog, quick actions, sessions in progress, saved items. |
 | **Devices & diagnostics** | Phone models with brand filter and search, Processor Center (vendor, architecture, process node, GPU, USB modes, identification and recovery notes), device ↔ processor links, and the Recovery Assistant with 13 guided decision trees. |
 | **Recovery Assistant** | Step-by-step symptom triage. Every procedure starts at a **basic-checks safety checkpoint**; any outcome that recommends flashing is unreachable until the checkpoint has been confirmed. Sessions are saved to local history. |
@@ -92,6 +92,28 @@ bucket and verification — is in **[docs/SUPABASE_SETUP.md](docs/SUPABASE_SETUP
 The app remains fully usable when Supabase is not configured: offline login, guest workspace and
 all local features work; online sign-in and sync explain what is missing.
 
+### Accounts and administrator access
+
+- **No public account creation.** The registration screen, route, buttons and the sign-up method
+  in the backend gateway were removed. Old `/register` / `/signup` links redirect to sign-in (or
+  home when already signed in).
+- **Accounts are created by the project owner** in Supabase Authentication (Dashboard → Users →
+  Add user, or the Admin API). In-app, users can only sign in, sign out and request a password
+  reset. A failed sign-in shows a clear message that covers a wrong password and an account that
+  does not exist.
+- **Every account is an administrator.** Migration `20261230000100_admin_auth.sql` makes the
+  `auth.users` insert trigger grant the `admin` role in `public.user_roles` and backfills every
+  existing account. No technician accounts are created automatically.
+- **The database is the authority.** `AuthController` never reads a role from local storage; on
+  sign-in and on every refresh it queries `public.user_roles` through `RemoteGateway.isAdmin()`.
+  Restored sessions start with admin access off until the database confirms the role, and a
+  failed verification fails closed. Admin screens (firmware add/edit/archive/restore) are gated on
+  that verified role, and RLS (`public.is_admin()`) rejects admin-only writes from anyone else
+  even if the client claims otherwise.
+- **Disable public sign-up in Supabase.** Because the trigger promotes every new Auth user to
+  administrator, the dashboard setting *Allow new users to sign up* must be turned **off**. See
+  [docs/SUPABASE_SETUP.md](docs/SUPABASE_SETUP.md) section 4.
+
 ---
 
 ## Repository layout
@@ -110,7 +132,7 @@ lib/
   state/                         Riverpod controllers and query providers
   features/                      auth, shell, home, devices, diagnostics, jobs, library, more
   widgets/                       Shared UI kit, workstation workflow card, server config card
-supabase/migrations/             25 tables, RLS policies, triggers, storage bucket policies
+supabase/migrations/             25 tables, RLS policies, triggers (incl. admin grant), storage policies
 supabase/tests/                  Local auth/storage shim + RLS/constraint test suite
 supabase/seed.sql                Idempotent seed generated from the same Python catalog
 tool/                            Python seed sources + generator → assets/seed/catalog.json + seed.sql
@@ -136,9 +158,13 @@ Current verified results (local sandbox Ubuntu 24.04 aarch64 + GitHub Actions, F
 
 - `dart format --set-exit-if-changed lib test` — clean
 - `flutter analyze` — no issues
-- `flutter test` — 51 tests passing (core safety/unit, download-tracker model/constraint checks,
-  SQLite repositories, sync engine with a fake gateway, widget flows including the download tracker)
-- `scripts/validate_migrations.sh` against PostgreSQL 16 (local shim, port 5433, and CI) — passed
+- `flutter test` — 66 tests passing (core safety/unit incl. auth error messages, download-tracker
+  model/constraint checks, SQLite repositories, sync engine with a fake gateway, auth controller
+  role-verification tests, widget flows covering sign-in / sign-out / password reset / no public
+  sign-up / DB-verified admin gating and the download tracker)
+- `scripts/validate_migrations.sh` against PostgreSQL 16 (local shim, port 5433, and CI) — passed,
+  including the new-account trigger, the existing-account administrator backfill, role-claim
+  spoofing denial and the administrator RLS checks
 - APK builds — debug (201.2 MB) and release (60.3 MB, debug-signed) built and verified in GitHub
   Actions (Flutter job green for v1.0.0 in run 52542937360 and for **v1.1.0** in tag run
   [52559382458](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52559382458)). The local

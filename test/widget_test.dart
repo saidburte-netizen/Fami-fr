@@ -3,12 +3,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phone_master_pro/app/app.dart';
 import 'package:phone_master_pro/app/bootstrap.dart';
+import 'package:phone_master_pro/app/router.dart';
+import 'package:phone_master_pro/app/routes.dart';
 import 'package:phone_master_pro/data/local/app_database.dart';
 import 'package:phone_master_pro/data/models/workshop_models.dart';
+import 'package:phone_master_pro/data/remote/remote_gateway.dart';
+import 'package:phone_master_pro/state/auth_controller.dart';
 import 'package:phone_master_pro/state/core_providers.dart';
 import 'package:phone_master_pro/state/sync_controller.dart';
 import 'package:phone_master_pro/widgets/common.dart';
 
+import 'fake_gateway.dart';
 import 'helpers.dart';
 
 class _FakeConnectivity implements ConnectivityProbe {
@@ -22,6 +27,7 @@ class _FakeConnectivity implements ConnectivityProbe {
 Future<AppDatabase> _startApp(
   WidgetTester tester, {
   Map<String, String> kv = const {},
+  ScriptedGateway? gateway,
 }) async {
   // A tablet-ish surface so dashboards and forms lay out without overflow.
   tester.view.physicalSize = const Size(1100, 1500);
@@ -41,6 +47,7 @@ Future<AppDatabase> _startApp(
   final container = ProviderContainer(overrides: [
     bootstrapProvider.overrideWithValue(Bootstrap(database: db)),
     connectivityProbeProvider.overrideWithValue(_FakeConnectivity()),
+    if (gateway != null) gatewayProvider.overrideWithValue(gateway),
   ]);
   addTearDown(container.dispose);
   await tester.pumpWidget(UncontrolledProviderScope(
@@ -359,6 +366,222 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     await tester.pump(const Duration(seconds: 6));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+      'sign-in screen has no public account creation; old register links redirect to sign-in',
+      (tester) async {
+    final gateway = ScriptedGateway(configured: true);
+    await _startApp(tester,
+        kv: const {'onboarding_seen': '1'}, gateway: gateway);
+    final container =
+        tester.element(find.byType(PhoneMasterProApp)).readProviderContainer();
+
+    expect(find.text('Online account'), findsOneWidget);
+    expect(find.text('Sign in'), findsOneWidget);
+    expect(find.text('Forgot password?'), findsOneWidget);
+    expect(find.text('Continue offline'), findsOneWidget);
+    expect(find.textContaining('no self-registration'), findsOneWidget);
+    // No public sign-up affordance anywhere on the screen.
+    for (final label in [
+      'Create account',
+      'Create an account',
+      'Sign up',
+      'Register',
+      'New account',
+    ]) {
+      expect(find.textContaining(label), findsNothing,
+          reason: 'unexpected "$label"');
+    }
+
+    // Old /register and /signup links must not open any account-creation screen.
+    final router = container.read(routerProvider);
+    for (final legacy in ['/register', '/signup']) {
+      router.go(legacy);
+      await tester.pumpAndSettle();
+      expect(find.text('Online account'), findsOneWidget, reason: legacy);
+      expect(find.textContaining('Create account'), findsNothing,
+          reason: legacy);
+      expect(container.read(authControllerProvider).mode, AuthMode.none);
+    }
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets(
+      'password recovery opens from sign-in, sends the link and returns',
+      (tester) async {
+    final gateway = ScriptedGateway(configured: true);
+    await _startApp(tester,
+        kv: const {'onboarding_seen': '1'}, gateway: gateway);
+
+    await tester.tap(find.text('Forgot password?'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reset password'), findsOneWidget);
+    expect(find.textContaining('no self-registration'), findsOneWidget);
+
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Email'), 'owner@example.com');
+    await tester.tap(find.text('Send reset link'));
+    await tester.pumpAndSettle();
+    expect(find.text('Check your inbox'), findsOneWidget);
+    expect(gateway.resetCalls, 1);
+    expect(gateway.lastResetEmail, 'owner@example.com');
+
+    await tester.tap(find.text('Back to sign in'));
+    await tester.pumpAndSettle();
+    expect(find.text('Online account'), findsOneWidget);
+    expect(find.text('Continue offline'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets(
+      'failed sign-in shows a clear message and stays on the sign-in screen',
+      (tester) async {
+    const message = 'Sign-in failed: the email or password is incorrect, or no '
+        'account exists for this email. Accounts are created by the project '
+        'administrator in Supabase - ask the administrator if you need access.';
+    final gateway = ScriptedGateway(configured: true)
+      ..signInError = RemoteException(message);
+    await _startApp(tester,
+        kv: const {'onboarding_seen': '1'}, gateway: gateway);
+    final container =
+        tester.element(find.byType(PhoneMasterProApp)).readProviderContainer();
+
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Email'), 'nobody@example.com');
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Password'), 'wrong-password-1');
+    await tester.tap(find.text('Sign in'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Could not sign in'), findsOneWidget);
+    expect(find.text(message), findsWidgets);
+    expect(find.text('Online account'), findsOneWidget);
+    final auth = container.read(authControllerProvider);
+    expect(auth.mode, AuthMode.none);
+    expect(auth.isAdmin, isFalse);
+    expect(gateway.signInCalls, 1);
+
+    // Let the snack bar and any timers expire cleanly.
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+      'administrator signs in, gets admin tools and signs out back to sign-in',
+      (tester) async {
+    final gateway = ScriptedGateway(configured: true, admin: true);
+    await _startApp(tester,
+        kv: const {'onboarding_seen': '1'}, gateway: gateway);
+    final container =
+        tester.element(find.byType(PhoneMasterProApp)).readProviderContainer();
+
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Email'), 'owner@example.com');
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Password'), 'correct-horse-1');
+    await tester.tap(find.text('Sign in'));
+    await tester.pumpAndSettle();
+
+    // Signed in with the role verified against the fake database.
+    var auth = container.read(authControllerProvider);
+    expect(auth.mode, AuthMode.online);
+    expect(auth.userId, 'acct-owner');
+    expect(auth.isAdmin, isTrue);
+    expect(gateway.adminChecks, greaterThanOrEqualTo(1));
+    expect(find.text('Dashboard'), findsOneWidget);
+    expect(find.text('Admin'), findsOneWidget);
+
+    final router = container.read(routerProvider);
+    router.go(Routes.profile);
+    await tester.pumpAndSettle();
+    expect(find.text('Administrator'), findsOneWidget);
+    expect(find.text('owner@example.com'), findsWidgets);
+
+    // Sign out from the profile screen and confirm.
+    final signOut = find.text('Sign out');
+    await tester.scrollUntilVisible(signOut, 250,
+        scrollable: find.byType(Scrollable).last);
+    await tester.pumpAndSettle();
+    await tester.tap(signOut);
+    await tester.pumpAndSettle();
+    expect(find.text('Sign out?'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Online account'), findsOneWidget);
+    expect(find.text('Continue offline'), findsOneWidget);
+    auth = container.read(authControllerProvider);
+    expect(auth.mode, AuthMode.none);
+    expect(auth.isAdmin, isFalse);
+    expect(auth.userId, isNull);
+    expect(gateway.signOutCalls, 1);
+
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+      'a signed-in account without the admin role is blocked until the database grants it',
+      (tester) async {
+    final gateway = ScriptedGateway(configured: true, admin: false);
+    await _startApp(tester,
+        kv: const {'onboarding_seen': '1'}, gateway: gateway);
+    final container =
+        tester.element(find.byType(PhoneMasterProApp)).readProviderContainer();
+
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Email'), 'owner@example.com');
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Password'), 'correct-horse-1');
+    await tester.tap(find.text('Sign in'));
+    await tester.pumpAndSettle();
+
+    expect(container.read(authControllerProvider).isAdmin, isFalse);
+    expect(find.text('Dashboard'), findsOneWidget);
+    expect(find.text('Admin'), findsNothing);
+
+    // Direct navigation to the admin-only editor is refused by the screen guard.
+    final router = container.read(routerProvider);
+    router.go(Routes.firmwareEdit);
+    await tester.pumpAndSettle();
+    expect(find.text('Firmware editor'), findsOneWidget);
+    expect(find.text('Administrator access required'), findsOneWidget);
+    expect(find.text('Device identity'), findsNothing);
+
+    // Once the database grants the role, "Re-check access" verifies it and unlocks.
+    gateway.admin = true;
+    expect(find.text('Re-check access'), findsOneWidget);
+    await tester.tap(find.text('Re-check access'));
+    await tester.pumpAndSettle();
+    expect(container.read(authControllerProvider).isAdmin, isTrue);
+    expect(find.text('Administrator access required'), findsNothing);
+    expect(find.text('Device identity'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('offline guest profile offers sign-in only, not account creation',
+      (tester) async {
+    await _startApp(tester, kv: _guestKv);
+    final container =
+        tester.element(find.byType(PhoneMasterProApp)).readProviderContainer();
+
+    container.read(routerProvider).go(Routes.profile);
+    await tester.pumpAndSettle();
+    expect(find.text('Profile'), findsWidgets);
+    expect(find.textContaining('no self-registration'), findsOneWidget);
+    expect(find.textContaining('Create account'), findsNothing);
+    expect(find.text('Sign in'), findsOneWidget);
+
+    await tester.tap(find.text('Sign in'));
+    await tester.pumpAndSettle();
+    expect(find.text('Online account'), findsOneWidget);
+    expect(find.textContaining('Create account'), findsNothing);
+    await tester.pump(const Duration(seconds: 3));
   });
 }
 
