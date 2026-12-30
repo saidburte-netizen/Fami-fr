@@ -15,11 +15,86 @@ Environment: Ubuntu 24.04 aarch64, Flutter 3.24.5 (Dart 3.5.4), JDK 17, Android 
 | Static analysis | `flutter analyze` | Pass — No issues found! |
 | Automated tests | `flutter test` | Pass — 66 tests |
 | Postgres migrations + seed + RLS | `PGPORT=5433 ./scripts/validate_migrations.sh` | Pass (local shim; see below) |
-| Debug APK | `flutter build apk --debug --no-pub` | **Pass in CI** — `PhoneMasterPro-1.1.0-debug.apk`, 201,200,230 bytes (201.2 MB) |
-| Release APK | `flutter build apk --release --no-pub` | **Pass in CI** — `PhoneMasterPro-1.1.0-release-debugsigned.apk`, 60,299,021 bytes (60.3 MB), debug-signed |
-| CI workflow | `.github/workflows/ci.yml` — latest: tag `v1.1.0` run [52559382458](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52559382458) | **Green** — Flutter job (format, analyze, 51 tests, both APK builds), release-assets job (APKs attached to Release v1.1.0) and Postgres job all succeeded |
+| Debug APK | `flutter build apk --debug --no-pub` | **Pass in CI** — `PhoneMasterPro-1.2.0-debug.apk`, 201,193,781 bytes (201.2 MB) |
+| Release APK | `flutter build apk --release --no-pub` | **Pass in CI** — `PhoneMasterPro-1.2.0-release-debugsigned.apk`, 60,282,503 bytes (60.3 MB), debug-signed |
+| CI workflow | `.github/workflows/ci.yml` — latest: tag `v1.2.0` run [52705377430](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52705377430) | **Green** — Flutter job (format, analyze, 66 tests, both APK builds), release-assets job (APKs attached to Release v1.2.0) and Postgres job all succeeded |
 | Real-device run | — | **Not executed** (no device or emulator available) |
-| Live Supabase sync | — | **Not executed** (no project credentials) |
+| Live Supabase auth / sync | — | **Not executed** (no hosted project credentials; see the live smoke test in SUPABASE_SETUP.md) |
+
+### v1.2.0 — Administrator-controlled authentication (2026-12-30)
+
+Code + docs commit `86a59ea` → PR [#5](https://github.com/saidburte-netizen/Fami-fr/pull/5)
+merged to `main` as `d887a35` → tag and GitHub Release
+[`v1.2.0`](https://github.com/saidburte-netizen/Fami-fr/releases/tag/v1.2.0) on `d887a35`.
+
+What this version verifies:
+
+- **No public account creation**: the sign-in screen has no Create account / Sign up / Register
+  affordance, the legacy `/register` and `/signup` URLs land on sign-in, the guest Profile offers
+  **Sign in** only, and `RemoteGateway` has no `signUp` method (`RegisterScreen` is deleted).
+- **Sign-in / sign-out / password reset** for accounts created by the owner: the controller tests
+  prove the admin role is read from the gateway/database on every sign-in and refresh, a stale
+  `profile_is_admin` value is ignored and purged, a restored session starts non-admin until
+  verified, and role-check failures fail closed (sign-in errors, restored session stays non-admin).
+- **Clear failure message**: `authErrorMessage()` and the sign-in widget flow show "Could not sign
+  in" with one message covering a wrong password and a non-existent account (without revealing
+  which), plus the note that the project administrator creates accounts.
+- **Admin screens gated on the database-verified role**: a non-admin signed-in account sees no
+  Admin pill and the firmware editor shows "Administrator access required"; after the database
+  grants the role, **Re-check access** unlocks the editor (widget test with `ScriptedGateway`).
+- **Database layer** (PostgreSQL 16): new `auth.users` rows get a profile and an `admin` role from
+  the trigger (3 fixture accounts → 3 profiles, 3 admins, 0 technicians); `user_roles.role`
+  defaults to `admin`; re-running `20261230000100_admin_auth.sql` after demoting everyone and
+  deleting a role/profile restores all accounts to `admin` with profiles; a fourth user inserted
+  after the migration fires the re-created trigger and gets `admin`; demoted users are still denied
+  catalog writes even when JWT claims assert `admin`; the existing RLS owner/admin/isolation tests
+  still pass.
+
+Local sandbox (Ubuntu 24.04 aarch64, Flutter 3.24.5 / Dart 3.5.4, PostgreSQL 16):
+
+- `flutter pub get` OK; `dart format --set-exit-if-changed lib test` → 58 files, 0 changed;
+  `flutter analyze` → No issues found!; `flutter test` → **66 tests passed** (51 previous + 8
+  auth-controller tests in `test/auth_test.dart` + 1 `authErrorMessage` test + 6 auth widget flows
+  in `test/widget_test.dart`).
+- `PGHOST=127.0.0.1 PGPORT=5433 PGUSER=postgres ./scripts/validate_migrations.sh` → **passed**:
+  4 migrations (including `20261230000100_admin_auth.sql`), seed twice, RLS test suite, 25 tables
+  (12 brands, 19 processors, 11 devices, 4 firmware, 13 procedures, 18 guides / 115 steps).
+- Local APK build was not retried (same memory/disk contention as v1.1.0); APKs were built and
+  verified in CI.
+- No live Supabase project was available, so hosted account creation in the Dashboard, the hosted
+  trigger, hosted sign-in/sign-out/password reset and the Dashboard's **Allow new users to sign up**
+  switch were **not** executed end to end. App-side auth uses `ScriptedGateway`; the database side
+  uses the local `auth` shim. This remains a manual live smoke test (SUPABASE_SETUP.md §7).
+
+GitHub Actions:
+
+| Run | Trigger / commit | Result |
+| --- | --- | --- |
+| [52704254601](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52704254601) | push `feat/phone-master-pro` `86a59ea` | Flutter + Postgres green; release-assets skipped |
+| [52704276470](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52704276470) | pull_request #5 `86a59ea` | Flutter + Postgres green; release-assets skipped |
+| [52705325624](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52705325624) | push `main` `d887a35` (merge of PR #5) | Flutter + Postgres green |
+| [52705362006](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52705362006) | push `feat/phone-master-pro` `d887a35` | Flutter + Postgres green |
+| [52705377430](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52705377430) | tag `v1.2.0` on `d887a35` | **all three jobs green** — Flutter (format, analyze, 66 tests, debug + release APK), Postgres, Attach APKs to GitHub Release |
+
+APKs built by the tag run (artifact `phone-master-pro-apks`, 123,661,100 bytes zip, artifact digest
+`sha256:2f4c3c3488d35f5e2fab509fed72c4038d0cc3df520c3b33b9f5bb72c86da7c6`) and attached to the
+release:
+
+| File | Size | SHA-256 (matches `SHA256SUMS.txt` and GitHub asset digest) |
+| --- | --- | --- |
+| `PhoneMasterPro-1.2.0-release-debugsigned.apk` | 60,282,503 bytes | `d090d4a5cd4cf73337a44e9daa53fd05dee2f337d71e0b32348176af6bd85c43` |
+| `PhoneMasterPro-1.2.0-debug.apk` | 201,193,781 bytes | `06ed92dd55539e62c391ce8ed96d212b7332300baf4d38e541393aa688fc78b0` |
+
+The downloaded assets were checked with `sha256sum -c SHA256SUMS.txt` (both OK) and match the
+GitHub asset digests above. `apkanalyzer` on the release APK: package `com.phonemasterpro.app`,
+versionName `1.2.0`, versionCode `3`, minSdk `23`, targetSdk `34`; debug APK reports versionName
+`1.2.0`, versionCode `3`; `assets/flutter_assets/assets/seed/catalog.json` is bundled.
+`apksigner verify` passes for the release APK (v1 + v2 schemes, signer `CN=Android Debug`, expected
+for a debug-signed release) and for the debug APK. The release APK's `lib/arm64-v8a/libapp.so` was
+searched for the new auth strings ("Accounts are created by the project administrator", "There is
+no self-registration", "Administrator access required", "Re-check access", "Could not sign in" —
+all present) and the removed registration heading ("Create your account" — absent). Neither APK
+has been installed or launched on a phone or emulator.
 
 ### v1.1.0 — Download tracker (2026-12-29)
 

@@ -166,14 +166,17 @@ Current verified results (local sandbox Ubuntu 24.04 aarch64 + GitHub Actions, F
   including the new-account trigger, the existing-account administrator backfill, role-claim
   spoofing denial and the administrator RLS checks
 - APK builds — debug (201.2 MB) and release (60.3 MB, debug-signed) built and verified in GitHub
-  Actions (Flutter job green for v1.0.0 in run 52542937360 and for **v1.1.0** in tag run
-  [52559382458](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52559382458)). The local
-  sandbox Gradle rebuild was stopped after 45+ minutes of memory/disk contention, so local build
-  completion is not claimed. Sizes, SHA-256 hashes and full evidence are in
-  **[docs/TESTING.md](docs/TESTING.md)**.
-- Release APKs — attached to [release v1.1.0](https://github.com/saidburte-netizen/Fami-fr/releases/tag/v1.1.0)
-  (`PhoneMasterPro-1.1.0-release-debugsigned.apk`, `PhoneMasterPro-1.1.0-debug.apk`,
-  `SHA256SUMS.txt`); v1.0.0 assets remain on [release v1.0.0](https://github.com/saidburte-netizen/Fami-fr/releases/tag/v1.0.0).
+  Actions (Flutter + Postgres jobs green for v1.0.0 in run 52542937360, for v1.1.0 in tag run
+  52559382458, and for **v1.2.0** in tag run
+  [52705377430](https://github.com/saidburte-netizen/Fami-fr/actions/runs/52705377430), which also
+  attached the APKs to the release). The local sandbox Gradle rebuild was stopped after 45+ minutes
+  of memory/disk contention, so local build completion is not claimed. Sizes, SHA-256 hashes and
+  full evidence are in **[docs/TESTING.md](docs/TESTING.md)**.
+- Release APKs — attached to [release v1.2.0](https://github.com/saidburte-netizen/Fami-fr/releases/tag/v1.2.0)
+  (`PhoneMasterPro-1.2.0-release-debugsigned.apk`, `PhoneMasterPro-1.2.0-debug.apk`,
+  `SHA256SUMS.txt`); v1.1.0 assets remain on
+  [release v1.1.0](https://github.com/saidburte-netizen/Fami-fr/releases/tag/v1.1.0) and v1.0.0
+  assets on [release v1.0.0](https://github.com/saidburte-netizen/Fami-fr/releases/tag/v1.0.0).
 
 ---
 
