@@ -12,8 +12,9 @@ inspection, with an optional Supabase backend for accounts and multi-device sync
 - Code quality: format-clean, analyzer-clean, 66 automated tests passing, Postgres migrations and
   RLS validated on PostgreSQL 16 (locally and in CI). Debug and release APKs build and pass
   signature/manifest inspection in GitHub Actions CI (v1.0.0 in run 52542937360; v1.1.0 in tag run
-  52559382458, attached to the GitHub Release; v1.2.0 results in TESTING.md); the local sandbox
-  Gradle rebuild did not complete due to memory/disk contention (details in TESTING.md).
+  52559382458, attached to the GitHub Release; v1.2.0 in tag run 52705377430, attached to release
+  v1.2.0); the local sandbox Gradle rebuild did not complete due to memory/disk contention
+  (details in TESTING.md).
 - Authentication is administrator-controlled (v1.2.0): there is no public registration anywhere in
   the app; the project owner creates accounts in Supabase Authentication, a database trigger
   grants every new account the administrator role, existing accounts are backfilled, and admin
