@@ -84,18 +84,11 @@ class AuthState {
       );
 }
 
-class SignUpResult {
-  const SignUpResult(
-      {required this.success,
-      this.needsEmailConfirmation = false,
-      this.error,
-      this.message});
-  final bool success;
-  final bool needsEmailConfirmation;
-  final String? error;
-  final String? message;
-}
-
+/// Authentication is administrator-controlled: there is no public sign-up. Accounts are
+/// created manually by the project owner in Supabase Authentication, and the database
+/// trigger grants the administrator role. [AuthState.isAdmin] is only ever set from a
+/// fresh database read (`RemoteGateway.isAdmin()`), never from local storage or form
+/// input.
 class AuthController extends StateNotifier<AuthState> {
   AuthController(this._ref) : super(const AuthState()) {
     _restore();
@@ -112,7 +105,10 @@ class AuthController extends StateNotifier<AuthState> {
   static const _kWorkshopName = 'profile_workshop_name';
   static const _kPhone = 'profile_phone';
   static const _kEmail = 'profile_email';
-  static const _kIsAdmin = 'profile_is_admin';
+
+  /// Cache key written by v1.1.0 and earlier. It is never read for authorization; it is
+  /// only purged so a stale client-side role hint cannot survive an upgrade or sign-out.
+  static const _kLegacyIsAdmin = 'profile_is_admin';
 
   Future<void> _restore() async {
     try {
@@ -127,7 +123,6 @@ class AuthController extends StateNotifier<AuthState> {
         final workshop = await db.getKv(_kWorkshopName);
         final phone = await db.getKv(_kPhone);
         final email = await db.getKv(_kEmail) ?? gateway.currentUserEmail;
-        final admin = (await db.getKv(_kIsAdmin)) == '1';
         if (!mounted) return;
         state = AuthState(
           mode: AuthMode.online,
@@ -136,10 +131,12 @@ class AuthController extends StateNotifier<AuthState> {
           fullName: fullName,
           workshopName: workshop,
           phone: phone,
-          isAdmin: admin,
+          // Fail closed: admin access is off until the database confirms the role.
+          isAdmin: false,
           restored: true,
         );
-        // Refresh cached profile in the background (best effort).
+        // Re-verify the role (and refresh the cached profile) with the database. This
+        // is best effort: when offline the account simply keeps no admin access.
         refreshProfile();
         return;
       }
@@ -162,17 +159,16 @@ class AuthController extends StateNotifier<AuthState> {
     }
   }
 
+  /// Caches display-only profile fields. The role is deliberately never cached.
   Future<void> _cacheProfile(
       {String? fullName,
       String? workshopName,
       String? phone,
-      String? email,
-      bool? isAdmin}) async {
+      String? email}) async {
     if (fullName != null) await _db.setKv(_kFullName, fullName);
     if (workshopName != null) await _db.setKv(_kWorkshopName, workshopName);
     if (phone != null) await _db.setKv(_kPhone, phone);
     if (email != null) await _db.setKv(_kEmail, email);
-    if (isAdmin != null) await _db.setKv(_kIsAdmin, isAdmin ? '1' : '0');
   }
 
   Future<void> _clearCachedProfile() async {
@@ -181,7 +177,7 @@ class AuthController extends StateNotifier<AuthState> {
       _kWorkshopName,
       _kPhone,
       _kEmail,
-      _kIsAdmin,
+      _kLegacyIsAdmin,
       _kGuestName,
       _kSessionMode
     ]) {
@@ -201,21 +197,26 @@ class AuthController extends StateNotifier<AuthState> {
     _ref.read(syncControllerProvider.notifier).refreshPending();
   }
 
-  /// Returns null on success, otherwise a user-presentable error message.
+  /// Signs in with an account created manually by the project owner. Returns null on
+  /// success, otherwise a clear user-presentable message. There is no sign-up path.
   Future<String?> signIn(String email, String password) async {
     final gateway = _gateway;
     if (!gateway.isConfigured) {
-      return 'Supabase is not configured yet. Add your project URL and anon key in Settings, or continue offline.';
+      const msg =
+          'Supabase is not configured yet. Add your project URL and anon key in Settings, or continue offline.';
+      if (mounted) state = state.copyWith(busy: false, error: msg);
+      return msg;
     }
     state = state.copyWith(busy: true, clearError: true, clearInfo: true);
     try {
+      // The gateway verifies the role with the database before sign-in completes.
       final user = await gateway.signIn(email, password);
       await _db.setKv(_kSessionMode, 'online');
+      await _db.removeKv(_kLegacyIsAdmin);
       await _cacheProfile(
         fullName: user.fullName ?? '',
         workshopName: user.workshopName ?? '',
         email: user.email,
-        isAdmin: user.isAdmin,
       );
       if (!mounted) return null;
       state = AuthState(
@@ -236,68 +237,6 @@ class AuthController extends StateNotifier<AuthState> {
       final msg = 'Sign-in failed: $e';
       if (mounted) state = state.copyWith(busy: false, error: msg);
       return msg;
-    }
-  }
-
-  Future<SignUpResult> signUp({
-    required String email,
-    required String password,
-    required String fullName,
-    required String workshopName,
-  }) async {
-    final gateway = _gateway;
-    if (!gateway.isConfigured) {
-      return const SignUpResult(
-        success: false,
-        error:
-            'Supabase is not configured yet. Add your project URL and anon key in Settings, or continue offline.',
-      );
-    }
-    state = state.copyWith(busy: true, clearError: true, clearInfo: true);
-    try {
-      final outcome = await gateway.signUp(
-        email: email,
-        password: password,
-        fullName: fullName,
-        workshopName: workshopName,
-      );
-      if (outcome.needsEmailConfirmation) {
-        if (mounted) state = state.copyWith(busy: false);
-        return const SignUpResult(
-          success: true,
-          needsEmailConfirmation: true,
-          message:
-              'Account created. Open the confirmation link Supabase emailed you, then sign in.',
-        );
-      }
-      final user = outcome.user!;
-      await _db.setKv(_kSessionMode, 'online');
-      await _cacheProfile(
-        fullName: user.fullName ?? fullName,
-        workshopName: user.workshopName ?? workshopName,
-        email: user.email,
-        isAdmin: user.isAdmin,
-      );
-      if (mounted) {
-        state = AuthState(
-          mode: AuthMode.online,
-          userId: user.id,
-          email: user.email,
-          fullName: user.fullName ?? fullName,
-          workshopName: user.workshopName ?? workshopName,
-          isAdmin: user.isAdmin,
-          restored: true,
-        );
-      }
-      _ref.read(syncControllerProvider.notifier).onSignedIn();
-      return const SignUpResult(success: true);
-    } on RemoteException catch (e) {
-      if (mounted) state = state.copyWith(busy: false, error: e.message);
-      return SignUpResult(success: false, error: e.message);
-    } catch (e) {
-      final msg = 'Registration failed: $e';
-      if (mounted) state = state.copyWith(busy: false, error: msg);
-      return SignUpResult(success: false, error: msg);
     }
   }
 
@@ -375,30 +314,38 @@ class AuthController extends StateNotifier<AuthState> {
     }
   }
 
+  /// Re-reads the role from the database and refreshes the display profile.
+  ///
+  /// [AuthState.isAdmin] only changes after `RemoteGateway.isAdmin()` succeeds, so a
+  /// network failure, a missing role row and a demoted account all stay non-admin.
   Future<void> refreshProfile() async {
     if (state.mode != AuthMode.online) return;
     final gateway = _gateway;
-    if (!gateway.isConfigured || gateway.currentUserId == null) return;
+    final uid = state.userId;
+    if (!gateway.isConfigured) return;
+    if (uid == null || gateway.currentUserId != uid) return;
     try {
-      final profile = await gateway.fetchProfile();
+      // Role first: if the database cannot confirm it, nothing below is applied either.
       final admin = await gateway.isAdmin();
+      if (!mounted) return;
+      if (state.mode != AuthMode.online || state.userId != uid) return;
+      // Publish the database-verified role as soon as it is known.
+      state = state.copyWith(isAdmin: admin);
+      final profile = await gateway.fetchProfile();
       final fullName = (profile?['full_name'] as String?)?.trim();
       final workshop = (profile?['workshop_name'] as String?)?.trim();
       final phone = (profile?['phone'] as String?)?.trim();
       await _cacheProfile(
-          fullName: fullName,
-          workshopName: workshop,
-          phone: phone,
-          isAdmin: admin);
+          fullName: fullName, workshopName: workshop, phone: phone);
       if (!mounted) return;
+      if (state.mode != AuthMode.online || state.userId != uid) return;
       state = state.copyWith(
         fullName: fullName,
         workshopName: workshop,
         phone: phone,
-        isAdmin: admin,
       );
     } catch (_) {
-      // Best effort: keep cached values.
+      // Best effort: keep previously verified values, but never invent admin access.
     }
   }
 

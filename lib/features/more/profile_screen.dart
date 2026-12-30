@@ -159,20 +159,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         'Everything you create is saved on this phone only. Sign in with an account to sync across devices and to import your guest data. Diagnostics sessions always stay device-only.',
                   ),
                   const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                          child: FilledButton.icon(
-                              onPressed: () => context.go(Routes.login),
-                              icon: const Icon(Icons.login_rounded),
-                              label: const Text('Sign in'))),
-                      const SizedBox(width: 10),
-                      Expanded(
-                          child: OutlinedButton.icon(
-                              onPressed: () => context.go(Routes.register),
-                              icon: const Icon(Icons.person_add_alt_1_rounded),
-                              label: const Text('Create account'))),
-                    ],
+                  FilledButton.icon(
+                      onPressed: () => context.go(Routes.login),
+                      icon: const Icon(Icons.login_rounded),
+                      label: const Text('Sign in')),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Sign in with an account created for you by the project administrator. There is no self-registration.',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                   ),
                 ],
                 if (auth.isOnline && guestTotal > 0) ...[

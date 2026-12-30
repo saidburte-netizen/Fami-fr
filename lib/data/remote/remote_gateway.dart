@@ -25,29 +25,62 @@ class RemoteUser {
   final bool isAdmin;
 }
 
-class SignUpOutcome {
-  const SignUpOutcome({this.user, required this.needsEmailConfirmation});
-  final RemoteUser? user;
-  final bool needsEmailConfirmation;
+/// Maps a raw Supabase Auth error message to clear, user-presentable text.
+///
+/// Sign-in failures deliberately do not reveal whether an email exists: the same message
+/// covers a wrong password and an account that was never created. Accounts are created
+/// only by the project owner in Supabase Authentication, so the message explains that.
+String authErrorMessage(String raw) {
+  final text = raw.trim();
+  if (text.isEmpty) {
+    return 'Authentication failed. Check your details and try again.';
+  }
+  final msg = text.toLowerCase();
+  if (msg.contains('invalid login credentials') ||
+      msg.contains('invalid_credentials') ||
+      msg.contains('invalid grant') ||
+      msg.contains('user not found') ||
+      msg.contains('user_not_found') ||
+      msg.contains('no account')) {
+    return 'Sign-in failed: the email or password is incorrect, or no account exists for this email. '
+        'Accounts are created by the project administrator in Supabase - ask the administrator if you need access.';
+  }
+  if (msg.contains('email not confirmed')) {
+    return 'This account has not confirmed its email address yet. Ask the project administrator to confirm it in Supabase, then sign in.';
+  }
+  if (msg.contains('invalid email') ||
+      msg.contains('unable to validate email')) {
+    return 'Enter a valid email address.';
+  }
+  if (msg.contains('rate limit') || msg.contains('too many')) {
+    return 'Too many attempts. Wait a moment and try again.';
+  }
+  if (msg.contains('failed host lookup') ||
+      msg.contains('socket') ||
+      msg.contains('network') ||
+      msg.contains('clientexception')) {
+    return 'No connection to the server. Check your internet connection and try again.';
+  }
+  return text;
 }
 
 /// Abstraction over the Supabase backend so the sync engine can be tested with a fake
 /// gateway (see `test/sync_service_test.dart`) without any network access.
+///
+/// There is intentionally no sign-up method: public account creation does not exist in
+/// the app. The project owner creates every account manually in Supabase Authentication,
+/// and the database trigger grants the administrator role.
 abstract class RemoteGateway {
   bool get isConfigured;
   String? get currentUserId;
   String? get currentUserEmail;
 
   Future<RemoteUser> signIn(String email, String password);
-  Future<SignUpOutcome> signUp({
-    required String email,
-    required String password,
-    required String fullName,
-    required String workshopName,
-  });
   Future<void> resetPassword(String email);
   Future<void> signOut();
 
+  /// Must verify the administrator role against the database (never a cached or
+  /// client-supplied value). Implementations fail closed when the check cannot run.
   Future<bool> isAdmin();
   Future<Map<String, dynamic>?> fetchProfile();
   Future<void> updateProfile(
@@ -89,13 +122,6 @@ class UnconfiguredGateway implements RemoteGateway {
   String? get currentUserEmail => null;
   @override
   Future<RemoteUser> signIn(String email, String password) async => _fail();
-  @override
-  Future<SignUpOutcome> signUp(
-          {required String email,
-          required String password,
-          required String fullName,
-          required String workshopName}) async =>
-      _fail();
   @override
   Future<void> resetPassword(String email) async => _fail();
   @override
@@ -141,36 +167,13 @@ class SupabaseGateway implements RemoteGateway {
 
   static RemoteException _mapError(Object error) {
     if (error is AuthException) {
-      final msg = error.message.toLowerCase();
-      if (msg.contains('invalid login credentials')) {
-        return RemoteException('Incorrect email or password.');
-      }
-      if (msg.contains('email not confirmed')) {
-        return RemoteException(
-            'Confirm your email address first using the link Supabase sent you.');
-      }
-      if (msg.contains('already registered') ||
-          msg.contains('already been registered')) {
-        return RemoteException(
-            'An account with this email already exists. Sign in instead.');
-      }
-      if (msg.contains('rate limit') || msg.contains('too many')) {
-        return RemoteException(
-            'Too many attempts. Wait a moment and try again.');
-      }
-      if (msg.contains('failed host lookup') ||
-          msg.contains('socket') ||
-          msg.contains('network')) {
-        return RemoteException(
-            'No connection to the server. Check your internet connection and try again.');
-      }
-      return RemoteException(error.message);
+      return RemoteException(authErrorMessage(error.message));
     }
     if (error is PostgrestException) {
       final msg = error.message.toLowerCase();
       if (msg.contains('row-level security') || error.code == '42501') {
         return RemoteException(
-            'The server refused this change (row-level security). Check that your account has permission.');
+            'The server refused this action (row-level security): your account does not have permission. Administrator-only changes need the admin role in the database.');
       }
       if (msg.contains('duplicate key') || error.code == '23505') {
         return RemoteException(
@@ -228,33 +231,6 @@ class SupabaseGateway implements RemoteGateway {
       });
 
   @override
-  Future<SignUpOutcome> signUp({
-    required String email,
-    required String password,
-    required String fullName,
-    required String workshopName,
-  }) =>
-      _guard(() async {
-        final res = await _client.auth.signUp(
-          email: email.trim(),
-          password: password,
-          data: {
-            'full_name': fullName.trim(),
-            'workshop_name': workshopName.trim()
-          },
-        );
-        final user = res.user;
-        if (user == null) {
-          throw RemoteException('Registration failed. Please try again.');
-        }
-        if (res.session == null) {
-          return const SignUpOutcome(needsEmailConfirmation: true);
-        }
-        return SignUpOutcome(
-            user: await _loadUser(user), needsEmailConfirmation: false);
-      });
-
-  @override
   Future<void> resetPassword(String email) => _guard(() async {
         await _client.auth.resetPasswordForEmail(email.trim());
       });
@@ -264,21 +240,24 @@ class SupabaseGateway implements RemoteGateway {
         await _client.auth.signOut();
       });
 
+  /// Reads the signed-in user's role from `public.user_roles` on every call. The row is
+  /// visible to its owner through RLS (`user_roles_select_own`); admin-only operations
+  /// are additionally enforced by RLS (`public.is_admin()`) on the server.
+  ///
+  /// Errors are not swallowed: callers such as sign-in must fail closed instead of
+  /// treating an unreachable database as "not an administrator" or vice versa.
   @override
-  Future<bool> isAdmin() async {
-    final uid = currentUserId;
-    if (uid == null) return false;
-    try {
-      final row = await _client
-          .from('user_roles')
-          .select('role')
-          .eq('user_id', uid)
-          .maybeSingle();
-      return row != null && row['role'] == 'admin';
-    } catch (_) {
-      return false;
-    }
-  }
+  Future<bool> isAdmin() => _guard(() async {
+        final uid = currentUserId;
+        if (uid == null) return false;
+        final row = await _client
+            .from('user_roles')
+            .select('role')
+            .eq('user_id', uid)
+            .eq('role', 'admin')
+            .maybeSingle();
+        return row != null;
+      });
 
   @override
   Future<Map<String, dynamic>?> fetchProfile() async {

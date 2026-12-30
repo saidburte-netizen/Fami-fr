@@ -296,6 +296,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   bool _showServer = false;
 
   @override
+  void initState() {
+    super.initState();
+    // Drop any message left over from an earlier visit to the sign-in screen.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.read(authControllerProvider.notifier).clearMessages();
+    });
+  }
+
+  @override
   void dispose() {
     _email.dispose();
     _password.dispose();
@@ -366,6 +375,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           Text('Online account',
                               style: theme.textTheme.titleMedium
                                   ?.copyWith(fontWeight: FontWeight.w800)),
+                          if (auth.error != null) ...[
+                            const SizedBox(height: 12),
+                            Callout(
+                              tone: 'error',
+                              icon: Icons.error_outline_rounded,
+                              title: 'Could not sign in',
+                              text: auth.error!,
+                            ),
+                          ],
                           const SizedBox(height: 12),
                           TextFormField(
                             controller: _email,
@@ -416,19 +434,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 Text(auth.busy ? 'Signing in...' : 'Sign in'),
                           ),
                           const SizedBox(height: 4),
-                          Wrap(
-                            alignment: WrapAlignment.spaceBetween,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: 8,
-                            children: [
-                              TextButton(
-                                  onPressed: () => context.push(Routes.forgot),
-                                  child: const Text('Forgot password?')),
-                              TextButton(
-                                  onPressed: () =>
-                                      context.push(Routes.register),
-                                  child: const Text('Create account')),
-                            ],
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton(
+                                onPressed: () => context.push(Routes.forgot),
+                                child: const Text('Forgot password?')),
+                          ),
+                          Text(
+                            'Accounts are created by the project administrator. There is no self-registration in the app.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                                height: 1.4),
                           ),
                         ],
                       ),
@@ -519,201 +535,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 }
 
-// --------------------------------------------------------------------------- register
-
-class RegisterScreen extends ConsumerStatefulWidget {
-  const RegisterScreen({super.key});
-
-  @override
-  ConsumerState<RegisterScreen> createState() => _RegisterScreenState();
-}
-
-class _RegisterScreenState extends ConsumerState<RegisterScreen> {
-  final _formKey = GlobalKey<FormState>();
-  final _name = TextEditingController();
-  final _workshop = TextEditingController();
-  final _email = TextEditingController();
-  final _password = TextEditingController();
-  final _confirm = TextEditingController();
-  bool _obscure = true;
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _workshop.dispose();
-    _email.dispose();
-    _password.dispose();
-    _confirm.dispose();
-    super.dispose();
-  }
-
-  Future<void> _submit() async {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
-    final result = await ref.read(authControllerProvider.notifier).signUp(
-          email: _email.text,
-          password: _password.text,
-          fullName: _name.text,
-          workshopName: _workshop.text,
-        );
-    if (!mounted) return;
-    if (result.success) {
-      if (result.needsEmailConfirmation) {
-        await showDialog<void>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            icon: const Icon(Icons.mark_email_read_outlined),
-            title: const Text('Check your email'),
-            content: Text(
-                result.message ?? 'Confirm your email address, then sign in.'),
-            actions: [
-              FilledButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  child: const Text('OK'))
-            ],
-          ),
-        );
-        if (!mounted) return;
-        context.go(Routes.login);
-      } else {
-        showAppSnack(context, 'Account created. Welcome to Phone Master Pro.');
-        context.go(Routes.home);
-      }
-    } else {
-      showAppSnack(context, result.error ?? 'Registration failed.',
-          error: true);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final auth = ref.watch(authControllerProvider);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Create account')),
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Callout(
-                    tone: 'info',
-                    text:
-                        'Use the email and password you want for your workshop. If Supabase asks for email confirmation, open the link it sends you before signing in.',
-                    title: 'Online account for sync',
-                  ),
-                  const SizedBox(height: 12),
-                  AppCard(
-                    child: Form(
-                      key: _formKey,
-                      child: Column(
-                        children: [
-                          TextFormField(
-                            controller: _name,
-                            textCapitalization: TextCapitalization.words,
-                            decoration: const InputDecoration(
-                                labelText: 'Full name',
-                                prefixIcon: Icon(Icons.person_outline_rounded)),
-                            validator: (v) => Validators.name(v, 'Full name'),
-                          ),
-                          const SizedBox(height: 12),
-                          TextFormField(
-                            controller: _workshop,
-                            textCapitalization: TextCapitalization.words,
-                            decoration: const InputDecoration(
-                                labelText: 'Workshop name',
-                                prefixIcon: Icon(Icons.storefront_outlined)),
-                            validator: (v) =>
-                                Validators.name(v, 'Workshop name'),
-                          ),
-                          const SizedBox(height: 12),
-                          TextFormField(
-                            controller: _email,
-                            keyboardType: TextInputType.emailAddress,
-                            autocorrect: false,
-                            decoration: const InputDecoration(
-                                labelText: 'Email',
-                                prefixIcon:
-                                    Icon(Icons.alternate_email_rounded)),
-                            validator: (v) => Validators.email(v),
-                          ),
-                          const SizedBox(height: 12),
-                          TextFormField(
-                            controller: _password,
-                            obscureText: _obscure,
-                            decoration: InputDecoration(
-                              labelText: 'Password',
-                              helperText:
-                                  'At least 8 characters, with a letter and a number.',
-                              prefixIcon:
-                                  const Icon(Icons.lock_outline_rounded),
-                              suffixIcon: IconButton(
-                                tooltip: _obscure
-                                    ? 'Show password'
-                                    : 'Hide password',
-                                onPressed: () =>
-                                    setState(() => _obscure = !_obscure),
-                                icon: Icon(_obscure
-                                    ? Icons.visibility_outlined
-                                    : Icons.visibility_off_outlined),
-                              ),
-                            ),
-                            validator: (v) => Validators.password(v),
-                          ),
-                          const SizedBox(height: 12),
-                          TextFormField(
-                            controller: _confirm,
-                            obscureText: _obscure,
-                            decoration: const InputDecoration(
-                                labelText: 'Confirm password',
-                                prefixIcon: Icon(Icons.lock_reset_rounded)),
-                            validator: (v) => v != _password.text
-                                ? 'Passwords do not match.'
-                                : null,
-                          ),
-                          const SizedBox(height: 16),
-                          FilledButton.icon(
-                            onPressed: auth.busy ? null : _submit,
-                            icon: auth.busy
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                        strokeWidth: 2))
-                                : const Icon(Icons.person_add_alt_1_rounded),
-                            label: Text(auth.busy
-                                ? 'Creating account...'
-                                : 'Create account'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text('Already have an account?',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant)),
-                      TextButton(
-                          onPressed: () => context.go(Routes.login),
-                          child: const Text('Sign in')),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 // --------------------------------------------------------------------------- forgot password
 
 class ForgotPasswordScreen extends ConsumerStatefulWidget {
@@ -745,6 +566,14 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
       setState(() => _sent = true);
     } else {
       showAppSnack(context, error, error: true);
+    }
+  }
+
+  void _backToLogin(BuildContext context) {
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go(Routes.login);
     }
   }
 
@@ -783,7 +612,7 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                           ),
                           const SizedBox(height: 16),
                           FilledButton(
-                              onPressed: () => context.pop(),
+                              onPressed: () => _backToLogin(context),
                               child: const Text('Back to sign in')),
                         ],
                       ),
@@ -801,7 +630,7 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                                     ?.copyWith(fontWeight: FontWeight.w800)),
                             const SizedBox(height: 6),
                             Text(
-                                'Enter the email you registered with and we will ask Supabase to send a reset link.',
+                                'Enter the email for your account and we will ask Supabase to send a reset link. Accounts are created by the project administrator; there is no self-registration.',
                                 style: TextStyle(
                                     color: Theme.of(context)
                                         .colorScheme
@@ -832,7 +661,7 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                             ),
                             const SizedBox(height: 6),
                             TextButton(
-                                onPressed: () => context.pop(),
+                                onPressed: () => _backToLogin(context),
                                 child: const Text('Back to sign in')),
                           ],
                         ),

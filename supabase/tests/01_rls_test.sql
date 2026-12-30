@@ -5,15 +5,13 @@ begin;
 
 -- ---------------------------------------------------------------------------- fixture setup (privileged)
 -- Test identities are inserted here (not in the shim) so that the auth trigger created by
--- migration 0002 fires and provisions their profiles and technician roles.
+-- the migrations fires and provisions their profiles and roles. No role is written by
+-- hand: every new Supabase Auth account must automatically become an administrator.
 insert into auth.users (id, email, raw_user_meta_data) values
   ('11111111-1111-4111-8111-111111111111', 'admin@pmp.test', '{"full_name":"Admin Tester","workshop_name":"PMP HQ"}'),
   ('22222222-2222-4222-8222-222222222222', 'tech1@pmp.test', '{"full_name":"Tech One","workshop_name":"Bench A"}'),
   ('33333333-3333-4333-8333-333333333333', 'tech2@pmp.test', '{"full_name":"Tech Two","workshop_name":"Bench B"}')
 on conflict (id) do nothing;
-
-update public.user_roles set role = 'admin' where user_id = '11111111-1111-4111-8111-111111111111';
-update public.user_roles set role = 'technician' where user_id in ('22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333');
 
 insert into public.announcements (id, title, body, severity, active, published_at, expires_at) values
   ('aaaaaaaa-0000-4000-8000-000000000001', 'Hidden draft', 'Should never be visible to non-admins', 'info', false, now(), null),
@@ -39,19 +37,75 @@ begin
 end;
 $$;
 
--- ---------------------------------------------------------------------------- 2. auth trigger created profiles and technician roles
+-- ---------------------------------------------------------------------------- 2. auth trigger: every new account is an administrator
 do $$
 begin
   if (select count(*) from public.profiles) <> 3 then raise exception 'handle_new_user did not create 3 profiles'; end if;
-  if (select role from public.user_roles where user_id = '11111111-1111-4111-8111-111111111111') <> 'admin' then
-    raise exception 'admin role fixture missing';
-  end if;
-  if (select role from public.user_roles where user_id = '22222222-2222-4222-8222-222222222222') <> 'technician' then
-    raise exception 'new users must receive technician role';
-  end if;
   if (select count(*) from public.user_roles) <> 3 then raise exception 'unexpected number of role rows'; end if;
+  if exists (select 1 from public.user_roles where role <> 'admin') then
+    raise exception 'new Supabase Auth accounts must automatically receive the administrator role';
+  end if;
+  if (select role from public.user_roles where user_id = '22222222-2222-4222-8222-222222222222') <> 'admin' then
+    raise exception 'trigger did not grant administrator role to a new account';
+  end if;
+  if (select role from public.user_roles where user_id = '33333333-3333-4333-8333-333333333333') <> 'admin' then
+    raise exception 'trigger did not grant administrator role to a new account';
+  end if;
+  if (select count(*) from public.user_roles where role = 'technician') <> 0 then
+    raise exception 'technician accounts must not be created automatically';
+  end if;
+  if (select column_default from information_schema.columns
+      where table_schema = 'public' and table_name = 'user_roles' and column_name = 'role') not like '''admin''%' then
+    raise exception 'user_roles.role must default to admin';
+  end if;
 end;
 $$;
+
+-- ---------------------------------------------------------------------------- 2b. existing accounts are backfilled to administrator
+-- Simulate accounts that were created before this rule: demote every role to technician
+-- and strip one role row and one profile, as an old install could have. Re-running the
+-- idempotent migration must bring every existing auth.users account back to administrator.
+update public.user_roles set role = 'technician';
+delete from public.user_roles where user_id = '33333333-3333-4333-8333-333333333333';
+delete from public.profiles where id = '33333333-3333-4333-8333-333333333333';
+
+\ir ../migrations/20261230000100_admin_auth.sql
+
+do $$
+begin
+  if (select count(*) from public.profiles) <> 3 then raise exception 'backfill did not restore the missing profile'; end if;
+  if (select count(*) from public.user_roles) <> 3 then raise exception 'backfill did not restore the missing role row'; end if;
+  if exists (select 1 from public.user_roles where role <> 'admin') then
+    raise exception 'backfill did not grant the administrator role to every existing account';
+  end if;
+end;
+$$;
+
+-- The re-created trigger must still grant admin to a brand-new account (tested with a
+-- throwaway account that is removed again so later counts stay at three identities).
+insert into auth.users (id, email, raw_user_meta_data) values
+  ('44444444-4444-4444-8444-444444444444', 'new-admin@pmp.test', '{"full_name":"New Admin"}');
+do $$
+begin
+  if (select role from public.user_roles where user_id = '44444444-4444-4444-8444-444444444444') <> 'admin' then
+    raise exception 're-created trigger did not grant the administrator role';
+  end if;
+end;
+$$;
+delete from auth.users where id = '44444444-4444-4444-8444-444444444444';
+do $$
+begin
+  if (select count(*) from public.profiles) <> 3 or (select count(*) from public.user_roles) <> 3 then
+    raise exception 'throwaway account was not cleaned up';
+  end if;
+end;
+$$;
+
+-- For the remaining RLS sections, keep one administrator (admin@pmp.test) and demote the
+-- two technicians explicitly. This is the "role revoked on the server" case: their JWT is
+-- still valid, but no admin-only operation may succeed based on the client or token alone.
+update public.user_roles set role = 'technician'
+where user_id in ('22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333');
 
 -- ============================================================================ technician 1 (tech1)
 set local role authenticated;
@@ -162,6 +216,12 @@ end;
 $$;
 
 -- 7. catalog writes are denied to technicians
+-- Role hints carried in token claims must never matter: only the user_roles row counts.
+-- (tech1's role row was set to 'technician' above, while these claims say "admin".)
+select set_config('request.jwt.claim.role', 'admin', true);
+select set_config('request.jwt.claims',
+  '{"sub":"22222222-2222-4222-8222-222222222222","role":"admin","app_metadata":{"role":"admin","is_admin":true}}',
+  true);
 do $$
 declare n int; ok boolean;
 begin

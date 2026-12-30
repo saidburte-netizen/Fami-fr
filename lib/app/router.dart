@@ -53,10 +53,14 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (!settings.initialized || !auth.restored) {
         return loc == Routes.splash ? null : Routes.splash;
       }
+      // Account creation is administrator-controlled and has no screen or route. Old
+      // links to the removed sign-up page land on sign-in (or home when already signed in).
+      if (loc == '/register' || loc == '/signup') {
+        return auth.isAuthed ? Routes.home : Routes.login;
+      }
       final isPublic = loc == Routes.splash ||
           loc == Routes.onboarding ||
           loc == Routes.login ||
-          loc == Routes.register ||
           loc == Routes.forgot;
       if (!auth.isAuthed && !isPublic) return Routes.login;
       return null;
@@ -70,9 +74,6 @@ final routerProvider = Provider<GoRouter>((ref) {
           builder: (context, state) => const OnboardingScreen()),
       GoRoute(
           path: Routes.login, builder: (context, state) => const LoginScreen()),
-      GoRoute(
-          path: Routes.register,
-          builder: (context, state) => const RegisterScreen()),
       GoRoute(
           path: Routes.forgot,
           builder: (context, state) => const ForgotPasswordScreen()),

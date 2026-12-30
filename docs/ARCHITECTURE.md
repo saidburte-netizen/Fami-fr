@@ -33,9 +33,10 @@ Supabase SDK fails to initialise, the app still starts and shows an honest messa
 screen; online features simply stay unavailable.
 
 `PhoneMasterProApp` is a `MaterialApp.router` whose `GoRouter` (in `lib/app/router.dart`) redirects
-between `/splash`, onboarding, login and the five-branch `StatefulShellRoute.indexedStack`
-(Home, Devices, Jobs, Library, More). Redirects react to auth and settings state through a
-`ChangeNotifier` refresh listenable.
+between `/splash`, onboarding, login, forgot-password and the five-branch
+`StatefulShellRoute.indexedStack` (Home, Devices, Jobs, Library, More). There is no registration
+route: legacy `/register` and `/signup` URLs redirect to sign-in (or home when already signed in).
+Redirects react to auth and settings state through a `ChangeNotifier` refresh listenable.
 
 ### State management
 
@@ -47,6 +48,30 @@ between `/splash`, onboarding, login and the five-branch `StatefulShellRoute.ind
 - `databaseProvider`, `catalogRepositoryProvider`, `workshopRepositoryProvider`, `gatewayProvider`
   and `connectivityProbeProvider` are overridable, which is how tests swap in a temporary database,
   a fake gateway and a fake connectivity signal.
+
+### Authentication and administrator access
+
+Authentication is administrator-controlled. There is no public sign-up: the app has no
+registration screen or route (`Routes.register` is gone and old `/register` / `/signup` links
+redirect to sign-in or home), and `RemoteGateway` exposes no `signUp` method. The project owner
+creates every account manually in Supabase Authentication; in-app, users can sign in, sign out
+and request a password reset. Sign-in failures are mapped by `authErrorMessage()` to a clear
+message that covers a wrong password and an account that does not exist.
+
+Migration `20261230000100_admin_auth.sql` makes the `on_auth_user_created` trigger grant the
+`admin` role in `public.user_roles` for every new `auth.users` row and backfills every existing
+account; no account is created as a technician. The database role is the single source of truth,
+and the app only reads it from the database:
+
+- `SupabaseGateway.signIn()` calls `isAdmin()` (a `select` on `public.user_roles` for `auth.uid()`)
+  before returning the user, and propagates failures so sign-in fails closed.
+- `AuthController._restore()` never reads a role from local storage. A restored session starts
+  with `isAdmin = false` and calls `refreshProfile()`, which asks the gateway/database for the
+  role before enabling anything. The legacy `profile_is_admin` key is purged, never read.
+- `AuthController.refreshProfile()` is also triggered by the firmware center's "Re-check
+  administrator access" action and the firmware editor's "Re-check access" button.
+- Screens only use `AuthState.isAdmin` (the database-verified value) to decide what to show;
+  RLS policies calling `public.is_admin()` decide what actually succeeds on the server.
 
 ## 2. Local database (SQLite)
 
@@ -219,6 +244,14 @@ indexes and updated-at triggers. The 25 tables are:
   admins manage; a trigger on `auth.users` creates the profile and prevents non-admin role
   escalation;
 - `updated_at` is maintained by trigger on update.
+
+`20261230000100_admin_auth.sql` completes the administrator-controlled model: the
+`on_auth_user_created` trigger inserts the `admin` role (and a profile) for every new
+`auth.users` row, `user_roles.role` defaults to `admin`, and the migration backfills every
+existing account. `technician` remains allowed only for explicit demotion; the RLS policies from
+`0002` already call `public.is_admin()`, which reads the role row for `auth.uid()`, so no policy
+depends on anything the client sends. The migration is idempotent and is re-run inside the RLS
+test suite to prove the backfill.
 
 `20261228000300_storage.sql` creates a private `repair-attachments` bucket with per-user folder
 policies (`(storage.foldername(name))[1] = auth.uid()::text`) for photos/documents. The Flutter app
